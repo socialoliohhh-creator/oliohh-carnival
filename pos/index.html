@@ -304,6 +304,7 @@ const SUPABASE_URL      = 'https://adpfyjkpztbswtnsoorn.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_a6Zs32jp-z6tlJnt27olfA_6ibaqGry';
 const ADMIN_PIN         = '1234';   // client-side only: change before the event
 const RECEIPT_TITLE     = 'Oli Ohh at The Sorbet Soirée';
+const GSTIN             = '09AAPCS3897R1ZX';
 const TZ                = 'Asia/Kolkata';
 
 /* =====================================================================
@@ -456,6 +457,7 @@ function receiptHTML(b) {
   const qtyTotal = b.items.reduce((a, i) => a + i.qty, 0);
   return `<div class="receipt">
     <div class="title">${esc(RECEIPT_TITLE)}</div>
+    <div class="sub">GSTIN: ${esc(GSTIN)}</div>
     <div class="sub">TAX INVOICE</div>
     <hr>
     <div class="kv"><span>Bill No:</span><span><b>${esc(b.bill_number)}</b></span></div>
