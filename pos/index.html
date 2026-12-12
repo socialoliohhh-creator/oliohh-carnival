@@ -6,6 +6,7 @@
 <title>Oli Ohh POS · The Sorbet Soirée</title>
 <meta name="robots" content="noindex, nofollow">
 <script src="vendor/supabase-2.120.0.umd.js"></script>
+<script src="vendor/xlsx-0.18.5.mini.min.js"></script>
 <style id="pageSizeStyle">@page { size: 80mm auto; margin: 0; }</style>
 <style>
   :root {
@@ -261,6 +262,10 @@
         <div><label for="fDate">Date</label><input type="date" id="fDate"></div>
         <button class="btn ghost" id="fAllDates">All dates</button>
         <button class="btn" id="refreshBtn">↻ Refresh</button>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn ok" id="exportBtn">⬇ Export to Excel</button>
+        <span class="muted">Exports the bills shown below (current search &amp; date). Click “All dates” first to export everything.</span>
       </div>
     </div>
 
@@ -606,13 +611,20 @@ let allBills = [];
 async function loadBills() {
   if (!sb) { $('billsBody').innerHTML = '<tr><td colspan="7" class="empty">Supabase is not configured.</td></tr>'; return; }
   $('billsBody').innerHTML = '<tr><td colspan="7" class="empty">Loading…</td></tr>';
-  const { data, error } = await sb.from('bills').select('*').order('created_at', { ascending: false }).limit(5000);
-  if (error) { $('billsBody').innerHTML = `<tr><td colspan="7" class="empty">Error: ${esc(error.message)}</td></tr>`; return; }
+  // Page through all rows (Supabase caps each request at 1000 rows)
+  const PAGE = 1000; let data = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data: page, error } = await sb.from('bills').select('*')
+      .order('created_at', { ascending: false }).order('id').range(from, from + PAGE - 1);
+    if (error) { $('billsBody').innerHTML = `<tr><td colspan="7" class="empty">Error: ${esc(error.message)}</td></tr>`; return; }
+    data = data.concat(page);
+    if (page.length < PAGE) break;
+  }
   allBills = data.map(r => ({ ...r, _ist: istParts(new Date(r.created_at)) }));
   renderAdmin();
 }
 
-function renderAdmin() {
+function filteredBills() {
   const text = $('fText').value.trim().toLowerCase();
   const day = $('fDate').value; // YYYY-MM-DD (IST day)
   const byDay = day ? allBills.filter(b => b._ist.iso === day) : allBills;
@@ -620,6 +632,11 @@ function renderAdmin() {
     (b.customer_name || '').toLowerCase().includes(text) ||
     (b.bill_number || '').toLowerCase().includes(text) ||
     (b.customer_phone || '').toLowerCase().includes(text));
+  return { day, byDay, shown };
+}
+
+function renderAdmin() {
+  const { day, byDay, shown } = filteredBills();
 
   // Summary cards follow the date filter (today by default)
   const scope = day ? (day === istParts().iso ? 'Today' : day.split('-').reverse().join('/')) : 'All dates';
@@ -664,6 +681,52 @@ $('billsBody').addEventListener('click', async e => {
     loadBills();
   }
 });
+
+/* ---------- Excel export ---------- */
+function exportExcel() {
+  if (!window.XLSX) return toast('Excel library failed to load', true);
+  const { day, shown } = filteredBills();
+  if (!shown.length) return toast('No bills to export', true);
+  const rows = [...shown].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const n = v => Number(v || 0);
+  const billsSheet = rows.map(b => ({
+    'Bill No': b.bill_number, 'Date': b._ist.date, 'Time': b._ist.time,
+    'Customer Name': b.customer_name, 'Phone': b.customer_phone || '', 'Payment Mode': b.payment_mode,
+    'Line Items': (b.items || []).length, 'Total Qty': (b.items || []).reduce((a, i) => a + n(i.qty), 0),
+    'Taxable Value': n(b.total_gross), 'CGST 2.5%': n(b.total_cgst), 'SGST 2.5%': n(b.total_sgst),
+    'Total Tax': +(n(b.total_cgst) + n(b.total_sgst)).toFixed(2), 'Grand Total': n(b.grand_total),
+    'GSTIN': GSTIN,
+  }));
+  const itemsSheet = rows.flatMap(b => (b.items || []).map(i => ({
+    'Bill No': b.bill_number, 'Date': b._ist.date, 'Time': b._ist.time,
+    'Customer Name': b.customer_name, 'Payment Mode': b.payment_mode,
+    'SKU Code': i.code, 'SKU Name': i.name, 'Qty': n(i.qty), 'Rate (MRP)': n(i.rate),
+    'Gross (Taxable)': n(i.gross), 'CGST 2.5%': n(i.cgst), 'SGST 2.5%': n(i.sgst), 'Net': n(i.net),
+    'GSTIN': GSTIN,
+  })));
+  const sum = (arr, k) => +arr.reduce((a, r) => a + r[k], 0).toFixed(2);
+  const summary = [
+    { 'Field': 'Business', 'Value': RECEIPT_TITLE }, { 'Field': 'GSTIN', 'Value': GSTIN },
+    { 'Field': 'Period', 'Value': day ? day.split('-').reverse().join('/') : 'All dates' },
+    { 'Field': 'Search filter', 'Value': $('fText').value.trim() || '(none)' },
+    { 'Field': 'Total Bills', 'Value': billsSheet.length },
+    { 'Field': 'Taxable Value', 'Value': sum(billsSheet, 'Taxable Value') },
+    { 'Field': 'CGST', 'Value': sum(billsSheet, 'CGST 2.5%') },
+    { 'Field': 'SGST', 'Value': sum(billsSheet, 'SGST 2.5%') },
+    { 'Field': 'Grand Total', 'Value': sum(billsSheet, 'Grand Total') },
+    ...['UPI', 'Cash', 'Card'].map(m => ({ 'Field': m + ' Total', 'Value': +billsSheet.filter(r => r['Payment Mode'] === m).reduce((a, r) => a + r['Grand Total'], 0).toFixed(2) })),
+    { 'Field': 'Exported at (IST)', 'Value': istParts().date + ' ' + istParts().time },
+  ];
+  const wb = XLSX.utils.book_new();
+  const add = (data, name, widths) => { const ws = XLSX.utils.json_to_sheet(data); ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
+  add(summary, 'Summary', [20, 34]);
+  add(billsSheet, 'Bills', [10, 11, 12, 22, 14, 12, 10, 9, 13, 10, 10, 10, 12, 18]);
+  add(itemsSheet, 'Items', [10, 11, 12, 22, 12, 9, 40, 6, 10, 14, 10, 10, 10, 18]);
+  const stamp = day || 'all-dates';
+  XLSX.writeFile(wb, `OliOhh-bills-${stamp}.xlsx`);
+  toast(`Exported ${billsSheet.length} bill(s)`);
+}
+$('exportBtn').onclick = exportExcel;
 
 /* ---------- PIN gate ---------- */
 function openPin() { $('pinInput').value = ''; $('pinErr').textContent = ''; $('pinModal').classList.add('show'); setTimeout(() => $('pinInput').focus(), 30); }
