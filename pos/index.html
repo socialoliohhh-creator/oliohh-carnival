@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oli Ohh POS · The Sorbet Soirée</title>
+<meta name="robots" content="noindex, nofollow">
+<script src="vendor/supabase-2.120.0.umd.js"></script>
+<style id="pageSizeStyle">@page { size: 80mm auto; margin: 0; }</style>
+<style>
+  :root {
+    --bg: #fdf6f0; --panel: #ffffff; --ink: #2b2230; --muted: #7a6f80;
+    --brand: #d94f70; --brand-dark: #b23a58; --accent: #f6c3a8; --line: #eadfe6;
+    --ok: #2f8f5b; --danger: #c0392b; --radius: 12px;
+    --paper-w: 80mm; --rc-font: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  button, input, select { font: inherit; }
+  header.top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; background: linear-gradient(90deg, var(--brand), #f08a5d); color: #fff; position: sticky; top: 0; z-index: 10; }
+  header.top h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: .2px; }
+  header.top .clock { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 14px; opacity: .95; }
+  .tabs { display: flex; gap: 6px; }
+  .tab { background: rgba(255,255,255,.18); color: #fff; border: 0; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
+  .tab.active { background: #fff; color: var(--brand-dark); font-weight: 600; }
+  .paper-toggle { display: flex; background: rgba(255,255,255,.18); border-radius: 999px; padding: 3px; }
+  .paper-toggle button { border: 0; background: transparent; color: #fff; padding: 4px 10px; border-radius: 999px; cursor: pointer; font-size: 13px; }
+  .paper-toggle button.active { background: #fff; color: var(--brand-dark); font-weight: 600; }
+
+  .banner { margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px; background: #fff4d6; border: 1px solid #f1d58a; font-size: 14px; display: none; }
+  .banner.err { background: #fde8e6; border-color: #f2b5ae; }
+  .banner.show { display: block; }
+
+  main { padding: 16px 20px 40px; }
+  .view { display: none; }
+  .view.active { display: block; }
+  .billing-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
+  @media (max-width: 980px) { .billing-grid { grid-template-columns: 1fr; } .preview-col { justify-self: center; } }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.03); }
+  .card h2 { margin: 0 0 12px; font-size: 15px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+  input[type=text], input[type=tel], input[type=number], input[type=search], input[type=date], input[type=password], select {
+    width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink);
+  }
+  input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(--brand); }
+  .readonly { background: #faf7f9 !important; font-variant-numeric: tabular-nums; }
+  .pay-modes { display: flex; gap: 8px; }
+  .pay-modes label { flex: 1; margin: 0; }
+  .pay-modes input { display: none; }
+  .pay-modes span { display: block; text-align: center; padding: 9px 0; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; color: var(--ink); font-size: 14px; font-weight: 500; }
+  .pay-modes input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+  .add-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; gap: 10px; align-items: end; margin-top: 10px; }
+  @media (max-width: 560px) { .add-row { grid-template-columns: 1fr 80px; } .add-row .btn { grid-column: span 2; } }
+
+  .btn { border: 0; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; background: #efe6ec; color: var(--ink); white-space: nowrap; }
+  .btn:hover { filter: brightness(.96); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.primary { background: var(--brand); color: #fff; }
+  .btn.ok { background: var(--ok); color: #fff; }
+  .btn.danger { background: var(--danger); color: #fff; }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); }
+  .btn.sm { padding: 5px 10px; font-size: 13px; }
+  .btn.big { padding: 14px 20px; font-size: 16px; }
+
+  table.cart { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.cart th, table.cart td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: middle; }
+  table.cart th { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+  table.cart th:first-child, table.cart td:first-child { text-align: left; }
+  table.cart td.num { font-variant-numeric: tabular-nums; }
+  .qty-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+  .qty-ctrl input { width: 56px; text-align: center; padding: 5px; }
+  .qty-ctrl button { width: 28px; height: 28px; border: 1px solid var(--line); background: #fff; border-radius: 6px; cursor: pointer; }
+  .x-btn { border: 0; background: transparent; color: var(--danger); font-size: 18px; cursor: pointer; }
+  .empty { color: var(--muted); text-align: center; padding: 20px 0; font-size: 14px; }
+  .scroll-x { overflow-x: auto; }
+
+  .totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  @media (max-width: 640px) { .totals { grid-template-columns: repeat(2, 1fr); } }
+  .totals div { background: #faf5f8; border-radius: 8px; padding: 10px; }
+  .totals small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .totals b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .totals .grand { background: var(--brand); color: #fff; }
+  .totals .grand small { color: rgba(255,255,255,.85); }
+
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .edit-flag { display: none; background: #fff0c2; color: #7a5a00; padding: 3px 10px; border-radius: 999px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .editing .edit-flag { display: inline-block; }
+
+  /* ---------- Thermal receipt ---------- */
+  .preview-col { position: sticky; top: 72px; }
+  .preview-label { font-size: 12px; color: var(--muted); text-align: center; margin-bottom: 8px; text-transform: uppercase; letter-spacing: .6px; }
+  .paper-wrap { background: #e9e2e6; padding: 16px; border-radius: var(--radius); max-height: calc(100vh - 120px); overflow: auto; }
+  .receipt {
+    width: var(--paper-w); background: #fff; color: #000; margin: 0 auto;
+    padding: 4mm 3mm 6mm; font-family: "Courier New", Courier, ui-monospace, monospace;
+    font-size: var(--rc-font); line-height: 1.35; box-shadow: 0 2px 10px rgba(0,0,0,.12);
+    -webkit-font-smoothing: none;
+  }
+  .receipt .c { text-align: center; }
+  .receipt .r { text-align: right; }
+  .receipt .title { font-size: 1.25em; font-weight: 700; text-align: center; line-height: 1.2; }
+  .receipt .sub { text-align: center; font-size: .9em; }
+  .receipt hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+  .receipt hr.double { border-top: 3px double #000; }
+  .receipt .kv { display: flex; justify-content: space-between; gap: 6px; }
+  .receipt .kv span:last-child { text-align: right; }
+  .receipt table { width: 100%; border-collapse: collapse; font-size: 1em; table-layout: fixed; }
+  .receipt col.q { width: 3ch; } .receipt col.rt { width: 8ch; } .receipt col.am { width: 9ch; }
+  .receipt th:not(:first-child), .receipt td:not(:first-child) { white-space: nowrap; padding-left: 1ch; }
+  .receipt th { font-weight: 700; text-align: right; padding: 1px 0; border-bottom: 1px dashed #000; }
+  .receipt td { text-align: right; padding: 2px 0; vertical-align: top; }
+  .receipt th:first-child, .receipt td:first-child { text-align: left; }
+  .receipt td.item { word-break: break-word; padding-right: 4px; }
+  .receipt .sum .kv { padding: 1px 0; }
+  .receipt .grand { font-size: 1.2em; font-weight: 700; }
+  .receipt .footer { text-align: center; margin-top: 8px; font-weight: 700; }
+  .receipt .tiny { font-size: .85em; text-align: center; }
+  #printArea { display: none; }
+
+  /* ---------- Admin ---------- */
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .stat small { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+  .stat b { display: block; font-size: 24px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .stat.rev b { color: var(--brand-dark); }
+  .filters { display: grid; grid-template-columns: 2fr 1fr auto auto; gap: 10px; align-items: end; }
+  @media (max-width: 720px) { .filters { grid-template-columns: 1fr 1fr; } }
+  table.bills { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.bills th, table.bills td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  table.bills th { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+  table.bills td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.bills td.acts { white-space: nowrap; text-align: right; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #f1e9ee; }
+  .muted { color: var(--muted); font-size: 12px; }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(43,34,48,.45); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .modal-bg.show { display: flex; }
+  .modal { background: #fff; border-radius: var(--radius); padding: 22px; width: min(340px, 92vw); text-align: center; }
+  .modal h3 { margin: 0 0 6px; }
+  .modal input { text-align: center; font-size: 22px; letter-spacing: 8px; margin: 12px 0; }
+  .modal .err { color: var(--danger); font-size: 13px; min-height: 18px; }
+
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 60; }
+  .toast.show { opacity: 1; }
+  .toast.err { background: var(--danger); }
+
+  /* ---------- PRINT: only the receipt ---------- */
+  @media print {
+    html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+    body > *:not(#printArea) { display: none !important; }
+    #printArea { display: block !important; }
+    #printArea .receipt { box-shadow: none; margin: 0; width: var(--paper-w); padding: 2mm 3mm 6mm; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>🍝 Oli Ohh POS</h1>
+  <nav class="tabs">
+    <button class="tab active" data-view="billing">Billing</button>
+    <button class="tab" data-view="admin">Admin</button>
+  </nav>
+  <div class="paper-toggle" title="Thermal paper width">
+    <button data-paper="80" class="active">80mm</button>
+    <button data-paper="58">58mm</button>
+  </div>
+  <div class="clock" id="headerClock">--/--/---- --:--:-- --</div>
+</header>
+
+<div class="banner" id="configBanner"></div>
+
+<main>
+  <!-- ======================= BILLING ======================= -->
+  <section class="view active" id="view-billing">
+    <div class="billing-grid">
+      <div id="editorCol">
+        <div class="card">
+          <h2>Bill details <span class="edit-flag" id="editFlag">Editing saved bill</span></h2>
+          <div class="row">
+            <div><label>Bill No.</label><input type="text" id="billNo" class="readonly" readonly></div>
+            <div><label>Date (IST)</label><input type="text" id="billDate" class="readonly" readonly></div>
+            <div><label>Time (IST)</label><input type="text" id="billTime" class="readonly" readonly></div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <div><label for="custName">Customer Name</label><input type="text" id="custName" placeholder="Walk-in customer" maxlength="80" autocomplete="off"></div>
+            <div><label for="custPhone">Phone (optional)</label><input type="tel" id="custPhone" placeholder="10-digit mobile" maxlength="15" inputmode="tel" autocomplete="off"></div>
+          </div>
+          <div style="margin-top:12px">
+            <label>Payment Mode</label>
+            <div class="pay-modes">
+              <label><input type="radio" name="pay" value="UPI" checked><span>UPI</span></label>
+              <label><input type="radio" name="pay" value="Cash"><span>Cash</span></label>
+              <label><input type="radio" name="pay" value="Card"><span>Card</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Add items</h2>
+          <input type="search" id="skuSearch" placeholder="Search SKU by code or name…" autocomplete="off">
+          <div class="add-row">
+            <div>
+              <label for="skuSelect">SKU</label>
+              <select id="skuSelect"></select>
+            </div>
+            <div>
+              <label for="qtyInput">Qty</label>
+              <input type="number" id="qtyInput" value="1" min="1" step="1" inputmode="numeric">
+            </div>
+            <button class="btn primary" id="addItemBtn">+ Add Item</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Cart</h2>
+          <div class="scroll-x">
+            <table class="cart">
+              <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Gross</th><th>CGST</th><th>SGST</th><th>Net</th><th></th></tr></thead>
+              <tbody id="cartBody"></tbody>
+            </table>
+          </div>
+          <div class="totals">
+            <div><small>Taxable (Gross)</small><b id="tGross">₹0.00</b></div>
+            <div><small>CGST 2.5%</small><b id="tCgst">₹0.00</b></div>
+            <div><small>SGST 2.5%</small><b id="tSgst">₹0.00</b></div>
+            <div class="grand"><small>Net Payable</small><b id="tNet">₹0.00</b></div>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button class="btn ok big" id="saveBtn">💾 Save &amp; Print Bill</button>
+          <button class="btn ghost big" id="printOnlyBtn" title="Print preview without saving">🖨 Print Only</button>
+          <button class="btn ghost big" id="newBillBtn">✚ New Bill</button>
+        </div>
+      </div>
+
+      <div class="preview-col">
+        <div class="preview-label">Live receipt preview · <span id="paperLabel">80mm</span></div>
+        <div class="paper-wrap"><div id="receiptPreview"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= ADMIN ======================= -->
+  <section class="view" id="view-admin">
+    <div class="stats">
+      <div class="stat rev"><small>Total Revenue · <span class="statScope">Today</span></small><b id="sRevenue">₹0.00</b></div>
+      <div class="stat"><small>Total Bills · <span class="statScope">Today</span></small><b id="sBills">0</b></div>
+      <div class="stat"><small>Tax Collected · <span class="statScope">Today</span></small><b id="sTax">₹0.00</b></div>
+      <div class="stat"><small>Payment split · <span class="statScope">Today</span></small><b id="sSplit" style="font-size:14px;line-height:1.6">–</b></div>
+    </div>
+
+    <div class="card">
+      <div class="filters">
+        <div><label for="fText">Search customer / bill no. / phone</label><input type="search" id="fText" placeholder="e.g. Priya or INV-012"></div>
+        <div><label for="fDate">Date</label><input type="date" id="fDate"></div>
+        <button class="btn ghost" id="fAllDates">All dates</button>
+        <button class="btn" id="refreshBtn">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Saved bills <span class="muted" id="billCount"></span></h2>
+      <div class="scroll-x">
+        <table class="bills">
+          <thead><tr><th>Bill No</th><th>Date &amp; Time</th><th>Customer</th><th>Mode</th><th>Items</th><th style="text-align:right">Total</th><th style="text-align:right">Actions</th></tr></thead>
+          <tbody id="billsBody"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div style="text-align:right"><button class="btn ghost sm" id="lockBtn">🔒 Lock admin</button></div>
+  </section>
+</main>
+
+<!-- PIN modal -->
+<div class="modal-bg" id="pinModal">
+  <div class="modal">
+    <h3>Admin access</h3>
+    <div class="muted">Enter the admin PIN</div>
+    <input type="password" id="pinInput" maxlength="8" inputmode="numeric" autocomplete="off">
+    <div class="err" id="pinErr"></div>
+    <div class="actions" style="justify-content:center">
+      <button class="btn ghost" id="pinCancel">Cancel</button>
+      <button class="btn primary" id="pinOk">Unlock</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- Only this element is printed -->
+<div id="printArea"></div>
+
+<script>
+/* =====================================================================
+   CONFIG: Supabase project credentials
+   ===================================================================== */
+const SUPABASE_URL      = 'https://adpfyjkpztbswtnsoorn.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_a6Zs32jp-z6tlJnt27olfA_6ibaqGry';
+const ADMIN_PIN         = '1234';   // client-side only: change before the event
+const RECEIPT_TITLE     = 'Oli Ohh at The Sorbet Soirée';
+const TZ                = 'Asia/Kolkata';
+
+/* =====================================================================
+   SKU master catalog (amounts per piece, in paise to avoid float errors)
+   ===================================================================== */
+const CATALOG = [
+  { code: '10001', name: 'Oli Ohh Pasta Buy 3 Get 3',                  pc: 1, mrp: 26700, gross: 25429, cgst: 636,  sgst: 636  },
+  { code: '10002', name: 'Oli Ohh Pasta Buy 5 Get 5',                  pc: 1, mrp: 44500, gross: 42381, cgst: 1060, sgst: 1060 },
+  { code: '10003', name: 'Oli Ohh Pasta Buy 1 Get 1',                  pc: 1, mrp: 8900,  gross: 8476,  cgst: 212,  sgst: 212  },
+  { code: '10004', name: 'Oli Ohh Pasta (Free)',                       pc: 1, mrp: 0,     gross: 0,     cgst: 0,    sgst: 0    },
+  { code: '10005', name: 'Oli Ohh Pasta Red Sauce 89',                 pc: 1, mrp: 8900,  gross: 8476,  cgst: 212,  sgst: 212  },
+  { code: '10006', name: 'Oli Ohh Pasta Pink Sauce 99',                pc: 1, mrp: 9900,  gross: 9429,  cgst: 236,  sgst: 236  },
+  { code: '10007', name: 'Oli Ohh Pasta Cooked Bowl',                  pc: 1, mrp: 10000, gross: 9524,  cgst: 238,  sgst: 238  },
+  { code: '10008', name: 'Oli Ohh Pasta Red Sauce 89 (10% Off)',       pc: 1, mrp: 8000,  gross: 7619,  cgst: 190,  sgst: 190  },
+  { code: '10009', name: 'Oli Ohh Pasta Rose Pink Sauce 99 (10% Off)', pc: 1, mrp: 9000,  gross: 8571,  cgst: 214,  sgst: 214  },
+];
+const byCode = Object.fromEntries(CATALOG.map(s => [s.code, s]));
+
+/* =====================================================================
+   Helpers
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const rupees = p => '₹' + (p / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const plain  = p => (p / 100).toFixed(2);
+const toPaise = n => Math.round(Number(n || 0) * 100);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function istParts(date = new Date()) {
+  const f = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+  const p = Object.fromEntries(f.formatToParts(date).map(x => [x.type, x.value]));
+  return {
+    date: `${p.day}/${p.month}/${p.year}`,
+    time: `${p.hour}:${p.minute}:${p.second} ${String(p.dayPeriod).toUpperCase()}`,
+    iso:  `${p.year}-${p.month}-${p.day}`,   // IST calendar day, for filtering
+  };
+}
+
+let toastTimer;
+function toast(msg, isErr = false) {
+  const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = 'toast', 2600);
+}
+
+/* =====================================================================
+   Supabase
+   ===================================================================== */
+let sb = null;
+(function initSupabase() {
+  const placeholder = !SUPABASE_URL || SUPABASE_URL.includes('YOUR_') || !SUPABASE_ANON_KEY || SUPABASE_ANON_KEY.includes('YOUR_');
+  if (placeholder) return showBanner('Set SUPABASE_URL and SUPABASE_ANON_KEY at the top of the script to enable saving.', false);
+  if (!window.supabase) return showBanner('Could not load the Supabase library. Check your internet connection and reload.', true);
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+})();
+function showBanner(msg, err) { const b = $('configBanner'); b.textContent = msg; b.className = 'banner show' + (err ? ' err' : ''); }
+
+/* =====================================================================
+   Billing state
+   ===================================================================== */
+const state = {
+  cart: [],            // [{code, qty}]
+  editing: null,       // saved bill row when editing
+  nextBillNo: 'INV-…',
+};
+
+function lineCalc(code, qty) {
+  const s = byCode[code];
+  return { code, name: s.name, qty, rate: s.mrp,
+    gross: s.gross * qty, cgst: s.cgst * qty, sgst: s.sgst * qty, net: s.mrp * qty };
+}
+function computeBill(cart) {
+  const lines = cart.map(l => lineCalc(l.code, l.qty));
+  const t = lines.reduce((a, l) => ({ gross: a.gross + l.gross, cgst: a.cgst + l.cgst, sgst: a.sgst + l.sgst, net: a.net + l.net }),
+    { gross: 0, cgst: 0, sgst: 0, net: 0 });
+  return { lines, totals: t };
+}
+const payMode = () => document.querySelector('input[name=pay]:checked').value;
+function setPayMode(v) { const r = document.querySelector(`input[name=pay][value="${v}"]`); if (r) r.checked = true; }
+
+/* ---------- SKU dropdown with search ---------- */
+function renderSkuOptions(filter = '') {
+  const q = filter.trim().toLowerCase();
+  const sel = $('skuSelect'); const prev = sel.value;
+  const list = CATALOG.filter(s => !q || s.code.includes(q) || s.name.toLowerCase().includes(q));
+  sel.innerHTML = list.length
+    ? list.map(s => `<option value="${s.code}">${s.code} · ${esc(s.name)} · ${rupees(s.mrp)}</option>`).join('')
+    : '<option value="">No matching SKU</option>';
+  if (list.some(s => s.code === prev)) sel.value = prev;
+}
+
+function addItem() {
+  const code = $('skuSelect').value;
+  const qty = parseInt($('qtyInput').value, 10);
+  if (!code || !byCode[code]) return toast('Pick a SKU first', true);
+  if (!Number.isInteger(qty) || qty < 1) return toast('Quantity must be 1 or more', true);
+  const existing = state.cart.find(l => l.code === code);
+  if (existing) existing.qty += qty; else state.cart.push({ code, qty });
+  $('qtyInput').value = 1;
+  renderCart();
+}
+
+function setQty(code, qty) {
+  const l = state.cart.find(x => x.code === code); if (!l) return;
+  qty = parseInt(qty, 10);
+  if (!Number.isInteger(qty) || qty < 1) qty = 1;
+  l.qty = qty; renderCart();
+}
+function removeItem(code) { state.cart = state.cart.filter(l => l.code !== code); renderCart(); }
+
+function renderCart() {
+  const { lines, totals } = computeBill(state.cart);
+  $('cartBody').innerHTML = lines.length ? lines.map(l => `
+    <tr>
+      <td><b>${esc(l.name)}</b><div class="muted">${l.code}</div></td>
+      <td><span class="qty-ctrl">
+        <button data-act="dec" data-code="${l.code}" aria-label="Decrease">−</button>
+        <input type="number" min="1" value="${l.qty}" data-act="qty" data-code="${l.code}">
+        <button data-act="inc" data-code="${l.code}" aria-label="Increase">+</button></span></td>
+      <td class="num">${plain(l.rate)}</td>
+      <td class="num">${plain(l.gross)}</td>
+      <td class="num">${plain(l.cgst)}</td>
+      <td class="num">${plain(l.sgst)}</td>
+      <td class="num"><b>${plain(l.net)}</b></td>
+      <td><button class="x-btn" data-act="del" data-code="${l.code}" title="Remove">✕</button></td>
+    </tr>`).join('') : '<tr><td colspan="8" class="empty">No items yet. Pick a SKU and click “Add Item”.</td></tr>';
+  $('tGross').textContent = rupees(totals.gross);
+  $('tCgst').textContent  = rupees(totals.cgst);
+  $('tSgst').textContent  = rupees(totals.sgst);
+  $('tNet').textContent   = rupees(totals.net);
+  renderPreview();
+}
+
+$('cartBody').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const l = state.cart.find(x => x.code === b.dataset.code); if (!l) return;
+  if (b.dataset.act === 'inc') setQty(l.code, l.qty + 1);
+  if (b.dataset.act === 'dec') setQty(l.code, Math.max(1, l.qty - 1));
+  if (b.dataset.act === 'del') removeItem(l.code);
+});
+$('cartBody').addEventListener('change', e => {
+  if (e.target.dataset.act === 'qty') setQty(e.target.dataset.code, e.target.value);
+});
+
+/* ---------- Receipt rendering (shared by preview, print, reprint) ---------- */
+function receiptHTML(b) {
+  // b: { bill_number, dateStr, timeStr, customer_name, customer_phone, payment_mode, items[], total_* in paise }
+  const rows = b.items.length ? b.items.map(i => `
+    <tr><td class="item">${esc(i.name)}</td><td>${i.qty}</td><td>${plain(i.rate)}</td><td>${plain(i.net)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="c" style="padding:8px 0">— no items —</td></tr>';
+  const qtyTotal = b.items.reduce((a, i) => a + i.qty, 0);
+  return `<div class="receipt">
+    <div class="title">${esc(RECEIPT_TITLE)}</div>
+    <div class="sub">TAX INVOICE</div>
+    <hr>
+    <div class="kv"><span>Bill No:</span><span><b>${esc(b.bill_number)}</b></span></div>
+    <div class="kv"><span>Date:</span><span>${esc(b.dateStr)}</span></div>
+    <div class="kv"><span>Time:</span><span>${esc(b.timeStr)}</span></div>
+    <div class="kv"><span>Customer:</span><span>${esc(b.customer_name || 'Walk-in')}</span></div>
+    ${b.customer_phone ? `<div class="kv"><span>Phone:</span><span>${esc(b.customer_phone)}</span></div>` : ''}
+    <div class="kv"><span>Payment:</span><span>${esc(b.payment_mode)}</span></div>
+    <hr>
+    <table>
+      <colgroup><col><col class="q"><col class="rt"><col class="am"></colgroup>
+      <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amt</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <hr>
+    <div class="kv"><span>Items: ${b.items.length}</span><span>Qty: ${qtyTotal}</span></div>
+    <hr>
+    <div class="sum">
+      <div class="kv"><span>Taxable Value</span><span>${plain(b.total_gross)}</span></div>
+      <div class="kv"><span>CGST @2.5%</span><span>${plain(b.total_cgst)}</span></div>
+      <div class="kv"><span>SGST @2.5%</span><span>${plain(b.total_sgst)}</span></div>
+    </div>
+    <hr class="double">
+    <div class="kv grand"><span>NET PAYABLE</span><span>₹${plain(b.total_net)}</span></div>
+    <hr class="double">
+    <div class="tiny">Prices inclusive of GST</div>
+    <div class="footer">Thank you for visiting Oli Ohh!</div>
+    <div class="tiny">*** ${esc(b.bill_number)} ***</div>
+  </div>`;
+}
+
+function currentReceiptData(now = new Date()) {
+  const { lines, totals } = computeBill(state.cart);
+  const when = state.editing ? istParts(new Date(state.editing.created_at)) : istParts(now);
+  return {
+    bill_number: state.editing ? state.editing.bill_number : state.nextBillNo,
+    dateStr: when.date, timeStr: when.time,
+    customer_name: $('custName').value.trim(), customer_phone: $('custPhone').value.trim(),
+    payment_mode: payMode(), items: lines,
+    total_gross: totals.gross, total_cgst: totals.cgst, total_sgst: totals.sgst, total_net: totals.net,
+  };
+}
+function renderPreview() { $('receiptPreview').innerHTML = receiptHTML(currentReceiptData()); }
+
+/* ---------- Clock (live IST) ---------- */
+function tick() {
+  const n = istParts();
+  $('headerClock').textContent = `${n.date}  ${n.time} IST`;
+  const shown = state.editing ? istParts(new Date(state.editing.created_at)) : n;
+  $('billDate').value = shown.date; $('billTime').value = shown.time;
+  if (!state.editing) renderPreview();
+}
+
+/* ---------- Bill number ---------- */
+async function refreshNextBillNo() {
+  if (!sb) { state.nextBillNo = 'INV-001'; $('billNo').value = state.nextBillNo + ' (preview)'; return renderPreview(); }
+  const { data, error } = await sb.from('bills').select('bill_number').order('created_at', { ascending: false }).limit(50);
+  let max = 0;
+  if (!error && data) data.forEach(r => { const n = parseInt(String(r.bill_number).replace(/\D/g, ''), 10); if (n > max) max = n; });
+  state.nextBillNo = 'INV-' + String(max + 1).padStart(3, '0');
+  if (!state.editing) $('billNo').value = state.nextBillNo + ' (assigned on save)';
+  renderPreview();
+}
+
+/* ---------- Print ---------- */
+function printReceipt(data) {
+  $('printArea').innerHTML = receiptHTML(data);
+  // give the browser a frame to lay out the print area
+  setTimeout(() => window.print(), 50);
+}
+
+function rowToReceipt(r) {
+  const when = istParts(new Date(r.created_at));
+  const items = (r.items || []).map(i => ({
+    code: i.code, name: i.name, qty: i.qty,
+    rate: i.rate != null ? toPaise(i.rate) : (i.qty ? Math.round(toPaise(i.net) / i.qty) : 0),
+    gross: toPaise(i.gross), cgst: toPaise(i.cgst), sgst: toPaise(i.sgst), net: toPaise(i.net),
+  }));
+  return { bill_number: r.bill_number, dateStr: when.date, timeStr: when.time,
+    customer_name: r.customer_name, customer_phone: r.customer_phone, payment_mode: r.payment_mode, items,
+    total_gross: toPaise(r.total_gross), total_cgst: toPaise(r.total_cgst), total_sgst: toPaise(r.total_sgst), total_net: toPaise(r.grand_total) };
+}
+
+/* ---------- Save / Update ---------- */
+async function saveAndPrint() {
+  if (!state.cart.length) return toast('Add at least one item', true);
+  if (!sb) return toast('Supabase is not configured', true);
+  const phone = $('custPhone').value.trim();
+  if (phone && !/^[0-9+\-\s]{6,15}$/.test(phone)) return toast('Phone number looks invalid', true);
+
+  const { lines, totals } = computeBill(state.cart);
+  const payload = {
+    customer_name: $('custName').value.trim() || 'Walk-in',
+    customer_phone: phone || null,
+    payment_mode: payMode(),
+    items: lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, rate: +plain(l.rate),
+      gross: +plain(l.gross), cgst: +plain(l.cgst), sgst: +plain(l.sgst), net: +plain(l.net) })),
+    total_gross: +plain(totals.gross), total_cgst: +plain(totals.cgst),
+    total_sgst: +plain(totals.sgst), grand_total: +plain(totals.net),
+  };
+
+  const btn = $('saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const q = state.editing
+      ? sb.from('bills').update(payload).eq('id', state.editing.id).select().single()
+      : sb.from('bills').insert(payload).select().single();
+    const { data, error } = await q;
+    if (error) throw error;
+    toast(`${state.editing ? 'Updated' : 'Saved'} ${data.bill_number}`);
+    printReceipt(rowToReceipt(data));
+    resetBill();
+    if (adminUnlocked) loadBills();
+  } catch (err) {
+    console.error(err); toast('Save failed: ' + (err.message || err), true);
+  } finally { btn.disabled = false; btn.textContent = state.editing ? '💾 Update & Print Bill' : '💾 Save & Print Bill'; }
+}
+
+function resetBill() {
+  state.cart = []; state.editing = null;
+  $('custName').value = ''; $('custPhone').value = ''; setPayMode('UPI');
+  $('editorCol').classList.remove('editing');
+  $('saveBtn').textContent = '💾 Save & Print Bill';
+  renderCart(); refreshNextBillNo(); tick();
+}
+
+function loadIntoEditor(row) {
+  state.editing = row;
+  state.cart = (row.items || []).filter(i => byCode[i.code]).map(i => ({ code: i.code, qty: i.qty }));
+  const missing = (row.items || []).filter(i => !byCode[i.code]);
+  if (missing.length) toast(`${missing.length} item(s) not in current catalog were dropped`, true);
+  $('custName').value = row.customer_name || ''; $('custPhone').value = row.customer_phone || '';
+  setPayMode(row.payment_mode);
+  $('billNo').value = row.bill_number;
+  $('editorCol').classList.add('editing');
+  $('saveBtn').textContent = '💾 Update & Print Bill';
+  showView('billing'); renderCart(); tick();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* =====================================================================
+   Admin
+   ===================================================================== */
+let adminUnlocked = sessionStorage.getItem('oliohh_admin') === '1';
+let allBills = [];
+
+async function loadBills() {
+  if (!sb) { $('billsBody').innerHTML = '<tr><td colspan="7" class="empty">Supabase is not configured.</td></tr>'; return; }
+  $('billsBody').innerHTML = '<tr><td colspan="7" class="empty">Loading…</td></tr>';
+  const { data, error } = await sb.from('bills').select('*').order('created_at', { ascending: false }).limit(5000);
+  if (error) { $('billsBody').innerHTML = `<tr><td colspan="7" class="empty">Error: ${esc(error.message)}</td></tr>`; return; }
+  allBills = data.map(r => ({ ...r, _ist: istParts(new Date(r.created_at)) }));
+  renderAdmin();
+}
+
+function renderAdmin() {
+  const text = $('fText').value.trim().toLowerCase();
+  const day = $('fDate').value; // YYYY-MM-DD (IST day)
+  const byDay = day ? allBills.filter(b => b._ist.iso === day) : allBills;
+  const shown = byDay.filter(b => !text ||
+    (b.customer_name || '').toLowerCase().includes(text) ||
+    (b.bill_number || '').toLowerCase().includes(text) ||
+    (b.customer_phone || '').toLowerCase().includes(text));
+
+  // Summary cards follow the date filter (today by default)
+  const scope = day ? (day === istParts().iso ? 'Today' : day.split('-').reverse().join('/')) : 'All dates';
+  document.querySelectorAll('.statScope').forEach(s => s.textContent = scope);
+  const rev = byDay.reduce((a, b) => a + toPaise(b.grand_total), 0);
+  const tax = byDay.reduce((a, b) => a + toPaise(b.total_cgst) + toPaise(b.total_sgst), 0);
+  const split = { UPI: 0, Cash: 0, Card: 0 };
+  byDay.forEach(b => { split[b.payment_mode] = (split[b.payment_mode] || 0) + toPaise(b.grand_total); });
+  $('sRevenue').textContent = rupees(rev);
+  $('sBills').textContent = byDay.length;
+  $('sTax').textContent = rupees(tax);
+  $('sSplit').innerHTML = Object.entries(split).map(([k, v]) => `${k}: ${rupees(v)}`).join('<br>');
+
+  $('billCount').textContent = `(${shown.length} shown)`;
+  $('billsBody').innerHTML = shown.length ? shown.map(b => `
+    <tr>
+      <td><b>${esc(b.bill_number)}</b></td>
+      <td>${b._ist.date}<div class="muted">${b._ist.time}</div></td>
+      <td>${esc(b.customer_name)}${b.customer_phone ? `<div class="muted">${esc(b.customer_phone)}</div>` : ''}</td>
+      <td><span class="pill">${esc(b.payment_mode)}</span></td>
+      <td class="muted">${(b.items || []).map(i => `${esc(i.code)}×${i.qty}`).join(', ')}</td>
+      <td class="num"><b>${rupees(toPaise(b.grand_total))}</b></td>
+      <td class="acts">
+        <button class="btn sm" data-act="reprint" data-id="${b.id}">🖨 Reprint</button>
+        <button class="btn sm" data-act="edit" data-id="${b.id}">✎ Edit</button>
+        <button class="btn sm danger" data-act="delete" data-id="${b.id}">🗑</button>
+      </td>
+    </tr>`).join('') : '<tr><td colspan="7" class="empty">No bills match.</td></tr>';
+}
+
+$('billsBody').addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-act]'); if (!btn) return;
+  const bill = allBills.find(b => b.id === btn.dataset.id); if (!bill) return;
+  if (btn.dataset.act === 'reprint') printReceipt(rowToReceipt(bill));
+  if (btn.dataset.act === 'edit') loadIntoEditor(bill);
+  if (btn.dataset.act === 'delete') {
+    if (!confirm(`Permanently delete ${bill.bill_number} (${bill.customer_name}, ${rupees(toPaise(bill.grand_total))})?\nThis cannot be undone.`)) return;
+    const { error } = await sb.from('bills').delete().eq('id', bill.id);
+    if (error) return toast('Delete failed: ' + error.message, true);
+    toast(`Deleted ${bill.bill_number}`);
+    if (state.editing && state.editing.id === bill.id) resetBill();
+    loadBills();
+  }
+});
+
+/* ---------- PIN gate ---------- */
+function openPin() { $('pinInput').value = ''; $('pinErr').textContent = ''; $('pinModal').classList.add('show'); setTimeout(() => $('pinInput').focus(), 30); }
+function closePin() { $('pinModal').classList.remove('show'); }
+function tryPin() {
+  if ($('pinInput').value === ADMIN_PIN) {
+    adminUnlocked = true; sessionStorage.setItem('oliohh_admin', '1'); closePin(); showView('admin');
+  } else { $('pinErr').textContent = 'Incorrect PIN'; $('pinInput').select(); }
+}
+$('pinOk').onclick = tryPin;
+$('pinCancel').onclick = closePin;
+$('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') tryPin(); if (e.key === 'Escape') closePin(); });
+$('lockBtn').onclick = () => { adminUnlocked = false; sessionStorage.removeItem('oliohh_admin'); showView('billing'); };
+
+/* ---------- Views ---------- */
+function showView(v) {
+  if (v === 'admin' && !adminUnlocked) return openPin();
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === v));
+  if (v === 'admin') loadBills();
+}
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => showView(t.dataset.view));
+
+/* ---------- Paper width toggle ---------- */
+function setPaper(mm) {
+  document.documentElement.style.setProperty('--paper-w', mm + 'mm');
+  document.documentElement.style.setProperty('--rc-font', mm === 58 ? '10px' : '12px');
+  $('pageSizeStyle').textContent = `@page { size: ${mm}mm auto; margin: 0; }`;
+  document.querySelectorAll('[data-paper]').forEach(b => b.classList.toggle('active', +b.dataset.paper === mm));
+  $('paperLabel').textContent = mm + 'mm';
+  localStorage.setItem('oliohh_paper', mm);
+}
+document.querySelectorAll('[data-paper]').forEach(b => b.onclick = () => setPaper(+b.dataset.paper));
+
+/* ---------- Wire up ---------- */
+$('skuSearch').addEventListener('input', e => renderSkuOptions(e.target.value));
+$('skuSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('qtyInput').focus(); $('qtyInput').select(); } });
+$('qtyInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
+$('addItemBtn').onclick = addItem;
+$('saveBtn').onclick = saveAndPrint;
+$('printOnlyBtn').onclick = () => { if (!state.cart.length) return toast('Add at least one item', true); printReceipt(currentReceiptData()); };
+$('newBillBtn').onclick = () => { if (state.cart.length && !confirm('Discard the current bill?')) return; resetBill(); };
+['custName', 'custPhone'].forEach(id => $(id).addEventListener('input', renderPreview));
+document.querySelectorAll('input[name=pay]').forEach(r => r.addEventListener('change', renderPreview));
+$('fText').addEventListener('input', renderAdmin);
+$('fDate').addEventListener('change', renderAdmin);
+$('fAllDates').onclick = () => { $('fDate').value = ''; renderAdmin(); };
+$('refreshBtn').onclick = loadBills;
+
+/* ---------- Boot ---------- */
+setPaper(+(localStorage.getItem('oliohh_paper') || 80));
+$('fDate').value = istParts().iso;
+renderSkuOptions();
+renderCart();
+tick(); setInterval(tick, 1000);
+refreshNextBillNo();
+</script>
+</body>
+</html>
