@@ -7,13 +7,13 @@
 <meta name="robots" content="noindex, nofollow">
 <script src="vendor/supabase-2.120.0.umd.js"></script>
 <script src="vendor/xlsx-0.18.5.mini.min.js"></script>
-<style id="pageSizeStyle">@page { size: 80mm auto; margin: 0; }</style>
+<style id="pageSizeStyle">@page { size: 4in 6in; margin: 0; }</style>
 <style>
   :root {
     --bg: #fdf6f0; --panel: #ffffff; --ink: #2b2230; --muted: #7a6f80;
     --brand: #d94f70; --brand-dark: #b23a58; --accent: #f6c3a8; --line: #eadfe6;
     --ok: #2f8f5b; --danger: #c0392b; --radius: 12px;
-    --paper-w: 80mm; --rc-font: 12px;
+    --paper-w: 4in; --rc-font: 13px;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
@@ -24,9 +24,6 @@
   .tabs { display: flex; gap: 6px; }
   .tab { background: rgba(255,255,255,.18); color: #fff; border: 0; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
   .tab.active { background: #fff; color: var(--brand-dark); font-weight: 600; }
-  .paper-toggle { display: flex; background: rgba(255,255,255,.18); border-radius: 999px; padding: 3px; }
-  .paper-toggle button { border: 0; background: transparent; color: #fff; padding: 4px 10px; border-radius: 999px; cursor: pointer; font-size: 13px; }
-  .paper-toggle button.active { background: #fff; color: var(--brand-dark); font-weight: 600; }
 
   .banner { margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px; background: #fff4d6; border: 1px solid #f1d58a; font-size: 14px; display: none; }
   .banner.err { background: #fde8e6; border-color: #f2b5ae; }
@@ -176,11 +173,6 @@
     <button class="tab active" data-view="billing">Billing</button>
     <button class="tab" data-view="admin">Admin</button>
   </nav>
-  <div class="paper-toggle" title="Thermal paper width">
-    <button data-paper="80" class="active">80mm</button>
-    <button data-paper="58">58mm</button>
-    <button data-paper="4x6">4×6″</button>
-  </div>
   <div class="clock" id="headerClock">--/--/---- --:--:-- --</div>
 </header>
 
@@ -256,7 +248,7 @@
       </div>
 
       <div class="preview-col">
-        <div class="preview-label">Live receipt preview · <span id="paperLabel">80mm</span></div>
+        <div class="preview-label">Live receipt preview · <span id="paperLabel">4×6 inch</span></div>
         <div class="paper-wrap"><div id="receiptPreview"></div></div>
       </div>
     </div>
@@ -812,26 +804,12 @@ function showView(v) {
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => showView(t.dataset.view));
 
-/* ---------- Paper size toggle: 80mm / 58mm thermal rolls, 4x6 inch label ---------- */
-const PAPERS = {
-  '80':  { w: '80mm', font: '12px', page: '80mm auto', label: '80mm' },
-  '58':  { w: '58mm', font: '10px', page: '58mm auto', label: '58mm' },
-  '4x6': { w: '4in',  font: '13px', page: '4in 6in',   label: '4×6 inch' },
-};
-function setPaper(key) {
-  key = PAPERS[key] ? String(key) : '80';
-  const P = PAPERS[key];
-  document.documentElement.style.setProperty('--paper-w', P.w);
-  document.documentElement.style.setProperty('--rc-font', P.font);
-  document.body.classList.toggle('paper-4x6', key === '4x6');
-  if (key !== '4x6') document.querySelectorAll('.receipt').forEach(r => r.style.fontSize = '');
-  $('pageSizeStyle').textContent = `@page { size: ${P.page}; margin: 0; }`;
-  document.querySelectorAll('[data-paper]').forEach(b => b.classList.toggle('active', b.dataset.paper === key));
-  $('paperLabel').textContent = P.label;
-  localStorage.setItem('oliohh_paper', key);
+/* ---------- Paper: 4x6 inch label only ---------- */
+function setPaper() {
+  document.body.classList.add('paper-4x6');
+  $('paperLabel').textContent = '4×6 inch';
   renderPreview();
 }
-document.querySelectorAll('[data-paper]').forEach(b => b.onclick = () => setPaper(b.dataset.paper));
 
 /* ---------- Wire up ---------- */
 $('skuSearch').addEventListener('input', e => { renderSkuOptions(e.target.value); updateCouponRow(); });
@@ -851,7 +829,8 @@ $('fAllDates').onclick = () => { $('fDate').value = ''; renderAdmin(); };
 $('refreshBtn').onclick = loadBills;
 
 /* ---------- Boot ---------- */
-setPaper(localStorage.getItem('oliohh_paper') || '80');
+localStorage.removeItem('oliohh_paper');
+setPaper();
 $('fDate').value = istParts().iso;
 renderSkuOptions();
 updateCouponRow();
