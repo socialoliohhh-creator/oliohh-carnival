@@ -87,6 +87,12 @@
   .totals .grand small { color: rgba(255,255,255,.85); }
 
   .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .coupon-row { display: none; margin-top: 10px; background: #fff7e8; border: 1px dashed #e8b660; border-radius: 8px; padding: 10px; }
+  .coupon-row.show { display: block; }
+  .coupon-row input { text-transform: uppercase; letter-spacing: 1px; font-family: ui-monospace, monospace; }
+  .req { color: var(--brand-dark); font-weight: 500; }
+  .coupon-tag { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: #fff0d6; color: #8a5a00; font-size: 12px; font-family: ui-monospace, monospace; }
+  .receipt td.cpn { font-size: .9em; padding-top: 0; }
   .edit-flag { display: none; background: #fff0c2; color: #7a5a00; padding: 3px 10px; border-radius: 999px; font-size: 12px; text-transform: none; letter-spacing: 0; }
   .editing .edit-flag { display: inline-block; }
 
@@ -215,6 +221,10 @@
             </div>
             <button class="btn primary" id="addItemBtn">+ Add Item</button>
           </div>
+          <div id="couponRow" class="coupon-row">
+            <label for="couponInput">Coupon code <span class="req">(required for this offer)</span></label>
+            <input type="text" id="couponInput" placeholder="Enter the customer's coupon code" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          </div>
         </div>
 
         <div class="card">
@@ -258,7 +268,7 @@
 
     <div class="card">
       <div class="filters">
-        <div><label for="fText">Search customer / bill no. / phone</label><input type="search" id="fText" placeholder="e.g. Priya or INV-012"></div>
+        <div><label for="fText">Search customer / bill no. / phone / coupon</label><input type="search" id="fText" placeholder="e.g. Priya, INV-012 or a coupon code"></div>
         <div><label for="fDate">Date</label><input type="date" id="fDate"></div>
         <button class="btn ghost" id="fAllDates">All dates</button>
         <button class="btn" id="refreshBtn">↻ Refresh</button>
@@ -316,15 +326,15 @@ const TZ                = 'Asia/Kolkata';
    SKU master catalog (amounts per piece, in paise to avoid float errors)
    ===================================================================== */
 const CATALOG = [
-  { code: '10001', name: 'Oli Ohh Pasta Buy 3 Get 3',                  pc: 1, mrp: 26700, gross: 25429, cgst: 636,  sgst: 636  },
-  { code: '10002', name: 'Oli Ohh Pasta Buy 5 Get 5',                  pc: 1, mrp: 44500, gross: 42381, cgst: 1060, sgst: 1060 },
-  { code: '10003', name: 'Oli Ohh Pasta Buy 1 Get 1',                  pc: 1, mrp: 8900,  gross: 8476,  cgst: 212,  sgst: 212  },
-  { code: '10004', name: 'Oli Ohh Pasta (Free)',                       pc: 1, mrp: 0,     gross: 0,     cgst: 0,    sgst: 0    },
+  { code: '10001', name: 'Oli Ohh Pasta Buy 3 Get 3',                  pc: 1, mrp: 26700, gross: 25429, cgst: 636,  sgst: 636  , coupon: true },
+  { code: '10002', name: 'Oli Ohh Pasta Buy 5 Get 5',                  pc: 1, mrp: 44500, gross: 42381, cgst: 1060, sgst: 1060 , coupon: true },
+  { code: '10003', name: 'Oli Ohh Pasta Buy 1 Get 1',                  pc: 1, mrp: 8900,  gross: 8476,  cgst: 212,  sgst: 212  , coupon: true },
+  { code: '10004', name: 'Oli Ohh Pasta (Free)',                       pc: 1, mrp: 0,     gross: 0,     cgst: 0,    sgst: 0    , coupon: true },
   { code: '10005', name: 'Oli Ohh Pasta Red Sauce 89',                 pc: 1, mrp: 8900,  gross: 8476,  cgst: 212,  sgst: 212  },
   { code: '10006', name: 'Oli Ohh Pasta Pink Sauce 99',                pc: 1, mrp: 9900,  gross: 9429,  cgst: 236,  sgst: 236  },
   { code: '10007', name: 'Oli Ohh Pasta Cooked Bowl',                  pc: 1, mrp: 10000, gross: 9524,  cgst: 238,  sgst: 238  },
-  { code: '10008', name: 'Oli Ohh Pasta Red Sauce 89 (10% Off)',       pc: 1, mrp: 8000,  gross: 7619,  cgst: 190,  sgst: 190  },
-  { code: '10009', name: 'Oli Ohh Pasta Rose Pink Sauce 99 (10% Off)', pc: 1, mrp: 9000,  gross: 8571,  cgst: 214,  sgst: 214  },
+  { code: '10008', name: 'Oli Ohh Pasta Red Sauce 89 (10% Off)',       pc: 1, mrp: 8000,  gross: 7619,  cgst: 190,  sgst: 190  , coupon: true },
+  { code: '10009', name: 'Oli Ohh Pasta Rose Pink Sauce 99 (10% Off)', pc: 1, mrp: 9000,  gross: 8571,  cgst: 214,  sgst: 214  , coupon: true },
 ];
 const byCode = Object.fromEntries(CATALOG.map(s => [s.code, s]));
 
@@ -375,13 +385,13 @@ const state = {
   nextBillNo: 'INV-…',
 };
 
-function lineCalc(code, qty) {
+function lineCalc(code, qty, coupon) {
   const s = byCode[code];
-  return { code, name: s.name, qty, rate: s.mrp,
+  return { code, name: s.name, qty, coupon: coupon || '', rate: s.mrp,
     gross: s.gross * qty, cgst: s.cgst * qty, sgst: s.sgst * qty, net: s.mrp * qty };
 }
 function computeBill(cart) {
-  const lines = cart.map(l => lineCalc(l.code, l.qty));
+  const lines = cart.map(l => lineCalc(l.code, l.qty, l.coupon));
   const t = lines.reduce((a, l) => ({ gross: a.gross + l.gross, cgst: a.cgst + l.cgst, sgst: a.sgst + l.sgst, net: a.net + l.net }),
     { gross: 0, cgst: 0, sgst: 0, net: 0 });
   return { lines, totals: t };
@@ -405,35 +415,48 @@ function addItem() {
   const qty = parseInt($('qtyInput').value, 10);
   if (!code || !byCode[code]) return toast('Pick a SKU first', true);
   if (!Number.isInteger(qty) || qty < 1) return toast('Quantity must be 1 or more', true);
-  const existing = state.cart.find(l => l.code === code);
-  if (existing) existing.qty += qty; else state.cart.push({ code, qty });
-  $('qtyInput').value = 1;
+  let coupon = '';
+  if (byCode[code].coupon) {
+    coupon = normCoupon($('couponInput').value);
+    if (!coupon) { $('couponInput').focus(); return toast('Enter the coupon code for this offer', true); }
+    if (state.cart.some(l => l.coupon === coupon)) return toast(`Coupon ${coupon} is already on this bill`, true);
+    state.cart.push({ code, qty, coupon });          // one line per coupon
+  } else {
+    const existing = state.cart.find(l => l.code === code && !l.coupon);
+    if (existing) existing.qty += qty; else state.cart.push({ code, qty, coupon: '' });
+  }
+  $('qtyInput').value = 1; $('couponInput').value = '';
   renderCart();
 }
+const normCoupon = v => String(v || '').trim().toUpperCase().replace(/\s+/g, '');
+function updateCouponRow() {
+  const s = byCode[$('skuSelect').value];
+  $('couponRow').classList.toggle('show', !!(s && s.coupon));
+}
 
-function setQty(code, qty) {
-  const l = state.cart.find(x => x.code === code); if (!l) return;
+function setQty(idx, qty) {
+  const l = state.cart[idx]; if (!l) return;
   qty = parseInt(qty, 10);
   if (!Number.isInteger(qty) || qty < 1) qty = 1;
   l.qty = qty; renderCart();
 }
-function removeItem(code) { state.cart = state.cart.filter(l => l.code !== code); renderCart(); }
+function removeItem(idx) { state.cart.splice(idx, 1); renderCart(); }
 
 function renderCart() {
   const { lines, totals } = computeBill(state.cart);
-  $('cartBody').innerHTML = lines.length ? lines.map(l => `
+  $('cartBody').innerHTML = lines.length ? lines.map((l, idx) => `
     <tr>
-      <td><b>${esc(l.name)}</b><div class="muted">${l.code}</div></td>
+      <td><b>${esc(l.name)}</b><div class="muted">${l.code}</div>${l.coupon ? `<span class="coupon-tag">🎟 ${esc(l.coupon)}</span>` : ''}</td>
       <td><span class="qty-ctrl">
-        <button data-act="dec" data-code="${l.code}" aria-label="Decrease">−</button>
-        <input type="number" min="1" value="${l.qty}" data-act="qty" data-code="${l.code}">
-        <button data-act="inc" data-code="${l.code}" aria-label="Increase">+</button></span></td>
+        <button data-act="dec" data-idx="${idx}" aria-label="Decrease">−</button>
+        <input type="number" min="1" value="${l.qty}" data-act="qty" data-idx="${idx}">
+        <button data-act="inc" data-idx="${idx}" aria-label="Increase">+</button></span></td>
       <td class="num">${plain(l.rate)}</td>
       <td class="num">${plain(l.gross)}</td>
       <td class="num">${plain(l.cgst)}</td>
       <td class="num">${plain(l.sgst)}</td>
       <td class="num"><b>${plain(l.net)}</b></td>
-      <td><button class="x-btn" data-act="del" data-code="${l.code}" title="Remove">✕</button></td>
+      <td><button class="x-btn" data-act="del" data-idx="${idx}" title="Remove">✕</button></td>
     </tr>`).join('') : '<tr><td colspan="8" class="empty">No items yet. Pick a SKU and click “Add Item”.</td></tr>';
   $('tGross').textContent = rupees(totals.gross);
   $('tCgst').textContent  = rupees(totals.cgst);
@@ -444,22 +467,24 @@ function renderCart() {
 
 $('cartBody').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
-  const l = state.cart.find(x => x.code === b.dataset.code); if (!l) return;
-  if (b.dataset.act === 'inc') setQty(l.code, l.qty + 1);
-  if (b.dataset.act === 'dec') setQty(l.code, Math.max(1, l.qty - 1));
-  if (b.dataset.act === 'del') removeItem(l.code);
+  const idx = +b.dataset.idx; const l = state.cart[idx]; if (!l) return;
+  if (b.dataset.act === 'inc') setQty(idx, l.qty + 1);
+  if (b.dataset.act === 'dec') setQty(idx, Math.max(1, l.qty - 1));
+  if (b.dataset.act === 'del') removeItem(idx);
 });
 $('cartBody').addEventListener('change', e => {
-  if (e.target.dataset.act === 'qty') setQty(e.target.dataset.code, e.target.value);
+  if (e.target.dataset.act === 'qty') setQty(+e.target.dataset.idx, e.target.value);
 });
 
 /* ---------- Receipt rendering (shared by preview, print, reprint) ---------- */
 function receiptHTML(b) {
   // b: { bill_number, dateStr, timeStr, customer_name, customer_phone, payment_mode, items[], total_* in paise }
   const rows = b.items.length ? b.items.map(i => `
-    <tr><td class="item">${esc(i.name)}</td><td>${i.qty}</td><td>${plain(i.rate)}</td><td>${plain(i.net)}</td></tr>`).join('')
+    <tr><td class="item">${esc(i.name)}</td><td>${i.qty}</td><td>${plain(i.rate)}</td><td>${plain(i.net)}</td></tr>${i.coupon ? `
+    <tr><td colspan="4" class="cpn">&nbsp;Coupon: <b>${esc(i.coupon)}</b> - REDEEMED</td></tr>` : ''}`).join('')
     : '<tr><td colspan="4" class="c" style="padding:8px 0">— no items —</td></tr>';
   const qtyTotal = b.items.reduce((a, i) => a + i.qty, 0);
+  const coupons = b.items.filter(i => i.coupon).map(i => i.coupon);
   return `<div class="receipt">
     <div class="title">${esc(RECEIPT_TITLE)}</div>
     <div class="sub">GSTIN: ${esc(GSTIN)}</div>
@@ -479,6 +504,7 @@ function receiptHTML(b) {
     </table>
     <hr>
     <div class="kv"><span>Items: ${b.items.length}</span><span>Qty: ${qtyTotal}</span></div>
+    ${coupons.length ? `<hr><div class="c"><b>COUPONS REDEEMED (${coupons.length})</b></div>${coupons.map(c => `<div class="c">${esc(c)}</div>`).join('')}` : ''}
     <hr>
     <div class="sum">
       <div class="kv"><span>Taxable Value</span><span>${plain(b.total_gross)}</span></div>
@@ -537,7 +563,7 @@ function printReceipt(data) {
 function rowToReceipt(r) {
   const when = istParts(new Date(r.created_at));
   const items = (r.items || []).map(i => ({
-    code: i.code, name: i.name, qty: i.qty,
+    code: i.code, name: i.name, qty: i.qty, coupon: i.coupon || '',
     rate: i.rate != null ? toPaise(i.rate) : (i.qty ? Math.round(toPaise(i.net) / i.qty) : 0),
     gross: toPaise(i.gross), cgst: toPaise(i.cgst), sgst: toPaise(i.sgst), net: toPaise(i.net),
   }));
@@ -558,14 +584,24 @@ async function saveAndPrint() {
     customer_name: $('custName').value.trim() || 'Walk-in',
     customer_phone: phone || null,
     payment_mode: payMode(),
-    items: lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, rate: +plain(l.rate),
+    items: lines.map(l => ({ code: l.code, name: l.name, qty: l.qty, ...(l.coupon ? { coupon: l.coupon } : {}), rate: +plain(l.rate),
       gross: +plain(l.gross), cgst: +plain(l.cgst), sgst: +plain(l.sgst), net: +plain(l.net) })),
     total_gross: +plain(totals.gross), total_cgst: +plain(totals.cgst),
     total_sgst: +plain(totals.sgst), grand_total: +plain(totals.net),
   };
 
+  const missingCoupon = lines.find(l => byCode[l.code].coupon && !l.coupon);
+  if (missingCoupon) return toast(`${missingCoupon.name} needs a coupon code. Remove it and add it again with the code.`, true);
+
   const btn = $('saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
   try {
+    // Block coupons already redeemed on another saved bill
+    for (const l of lines.filter(x => x.coupon)) {
+      const { data: used, error: cErr } = await sb.from('bills').select('id, bill_number').contains('items', JSON.stringify([{ coupon: l.coupon }])).limit(5);
+      if (cErr) throw cErr;
+      const other = (used || []).find(u => !state.editing || u.id !== state.editing.id);
+      if (other) throw new Error(`Coupon ${l.coupon} was already redeemed on ${other.bill_number}`);
+    }
     const q = state.editing
       ? sb.from('bills').update(payload).eq('id', state.editing.id).select().single()
       : sb.from('bills').insert(payload).select().single();
@@ -590,7 +626,7 @@ function resetBill() {
 
 function loadIntoEditor(row) {
   state.editing = row;
-  state.cart = (row.items || []).filter(i => byCode[i.code]).map(i => ({ code: i.code, qty: i.qty }));
+  state.cart = (row.items || []).filter(i => byCode[i.code]).map(i => ({ code: i.code, qty: i.qty, coupon: i.coupon || '' }));
   const missing = (row.items || []).filter(i => !byCode[i.code]);
   if (missing.length) toast(`${missing.length} item(s) not in current catalog were dropped`, true);
   $('custName').value = row.customer_name || ''; $('custPhone').value = row.customer_phone || '';
@@ -631,7 +667,8 @@ function filteredBills() {
   const shown = byDay.filter(b => !text ||
     (b.customer_name || '').toLowerCase().includes(text) ||
     (b.bill_number || '').toLowerCase().includes(text) ||
-    (b.customer_phone || '').toLowerCase().includes(text));
+    (b.customer_phone || '').toLowerCase().includes(text) ||
+    (b.items || []).some(i => (i.coupon || '').toLowerCase().includes(text)));
   return { day, byDay, shown };
 }
 
@@ -657,7 +694,7 @@ function renderAdmin() {
       <td>${b._ist.date}<div class="muted">${b._ist.time}</div></td>
       <td>${esc(b.customer_name)}${b.customer_phone ? `<div class="muted">${esc(b.customer_phone)}</div>` : ''}</td>
       <td><span class="pill">${esc(b.payment_mode)}</span></td>
-      <td class="muted">${(b.items || []).map(i => `${esc(i.code)}×${i.qty}`).join(', ')}</td>
+      <td class="muted">${(b.items || []).map(i => `${esc(i.code)}×${i.qty}${i.coupon ? ` <span class="coupon-tag">🎟 ${esc(i.coupon)}</span>` : ''}`).join(', ')}</td>
       <td class="num"><b>${rupees(toPaise(b.grand_total))}</b></td>
       <td class="acts">
         <button class="btn sm" data-act="reprint" data-id="${b.id}">🖨 Reprint</button>
@@ -695,12 +732,13 @@ function exportExcel() {
     'Line Items': (b.items || []).length, 'Total Qty': (b.items || []).reduce((a, i) => a + n(i.qty), 0),
     'Taxable Value': n(b.total_gross), 'CGST 2.5%': n(b.total_cgst), 'SGST 2.5%': n(b.total_sgst),
     'Total Tax': +(n(b.total_cgst) + n(b.total_sgst)).toFixed(2), 'Grand Total': n(b.grand_total),
+    'Coupons Redeemed': (b.items || []).filter(i => i.coupon).map(i => i.coupon).join(', '),
     'GSTIN': GSTIN,
   }));
   const itemsSheet = rows.flatMap(b => (b.items || []).map(i => ({
     'Bill No': b.bill_number, 'Date': b._ist.date, 'Time': b._ist.time,
     'Customer Name': b.customer_name, 'Payment Mode': b.payment_mode,
-    'SKU Code': i.code, 'SKU Name': i.name, 'Qty': n(i.qty), 'Rate (MRP)': n(i.rate),
+    'SKU Code': i.code, 'SKU Name': i.name, 'Coupon Code': i.coupon || '', 'Qty': n(i.qty), 'Rate (MRP)': n(i.rate),
     'Gross (Taxable)': n(i.gross), 'CGST 2.5%': n(i.cgst), 'SGST 2.5%': n(i.sgst), 'Net': n(i.net),
     'GSTIN': GSTIN,
   })));
@@ -710,6 +748,7 @@ function exportExcel() {
     { 'Field': 'Period', 'Value': day ? day.split('-').reverse().join('/') : 'All dates' },
     { 'Field': 'Search filter', 'Value': $('fText').value.trim() || '(none)' },
     { 'Field': 'Total Bills', 'Value': billsSheet.length },
+    { 'Field': 'Coupons Redeemed', 'Value': itemsSheet.filter(r => r['Coupon Code']).length },
     { 'Field': 'Taxable Value', 'Value': sum(billsSheet, 'Taxable Value') },
     { 'Field': 'CGST', 'Value': sum(billsSheet, 'CGST 2.5%') },
     { 'Field': 'SGST', 'Value': sum(billsSheet, 'SGST 2.5%') },
@@ -720,8 +759,8 @@ function exportExcel() {
   const wb = XLSX.utils.book_new();
   const add = (data, name, widths) => { const ws = XLSX.utils.json_to_sheet(data); ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
   add(summary, 'Summary', [20, 34]);
-  add(billsSheet, 'Bills', [10, 11, 12, 22, 14, 12, 10, 9, 13, 10, 10, 10, 12, 18]);
-  add(itemsSheet, 'Items', [10, 11, 12, 22, 12, 9, 40, 6, 10, 14, 10, 10, 10, 18]);
+  add(billsSheet, 'Bills', [10, 11, 12, 22, 14, 12, 10, 9, 13, 10, 10, 10, 12, 24, 18]);
+  add(itemsSheet, 'Items', [10, 11, 12, 22, 12, 9, 40, 16, 6, 10, 14, 10, 10, 10, 18]);
   const stamp = day || 'all-dates';
   XLSX.writeFile(wb, `OliOhh-bills-${stamp}.xlsx`);
   toast(`Exported ${billsSheet.length} bill(s)`);
@@ -762,10 +801,12 @@ function setPaper(mm) {
 document.querySelectorAll('[data-paper]').forEach(b => b.onclick = () => setPaper(+b.dataset.paper));
 
 /* ---------- Wire up ---------- */
-$('skuSearch').addEventListener('input', e => renderSkuOptions(e.target.value));
+$('skuSearch').addEventListener('input', e => { renderSkuOptions(e.target.value); updateCouponRow(); });
 $('skuSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('qtyInput').focus(); $('qtyInput').select(); } });
 $('qtyInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
 $('addItemBtn').onclick = addItem;
+$('skuSelect').addEventListener('change', updateCouponRow);
+$('couponInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
 $('saveBtn').onclick = saveAndPrint;
 $('printOnlyBtn').onclick = () => { if (!state.cart.length) return toast('Add at least one item', true); printReceipt(currentReceiptData()); };
 $('newBillBtn').onclick = () => { if (state.cart.length && !confirm('Discard the current bill?')) return; resetBill(); };
@@ -780,6 +821,7 @@ $('refreshBtn').onclick = loadBills;
 setPaper(+(localStorage.getItem('oliohh_paper') || 80));
 $('fDate').value = istParts().iso;
 renderSkuOptions();
+updateCouponRow();
 renderCart();
 tick(); setInterval(tick, 1000);
 refreshNextBillNo();
