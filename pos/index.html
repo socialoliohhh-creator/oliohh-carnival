@@ -108,6 +108,7 @@
   .receipt .title { font-size: 1.25em; font-weight: 700; text-align: center; line-height: 1.2; }
   .receipt .sub { text-align: center; font-size: .9em; }
   .receipt .addr { margin-top: 2px; line-height: 1.25; }
+  .receipt .legal { font-weight: 700; margin-top: 2px; }
   .receipt hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
   .receipt hr.double { border-top: 3px double #000; }
   .receipt .kv { display: flex; justify-content: space-between; gap: 6px; }
@@ -317,7 +318,8 @@ const SUPABASE_URL      = 'https://adpfyjkpztbswtnsoorn.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_a6Zs32jp-z6tlJnt27olfA_6ibaqGry';
 const ADMIN_PIN         = '1234';   // client-side only: change before the event
 const RECEIPT_TITLE     = 'Oli Ohh at The Sorbet Soirée';
-const GSTIN             = '09AAPCS3897R1ZX';
+const GSTIN             = '07AAPCS3897R1Z1';
+const LEGAL_NAME        = 'VTC Tradewing Pvt Ltd';
 const BILLING_ADDRESS   = 'Stall No 13, Gate No 1, LAWN, JLN Stadium, New Delhi 110003';
 const TZ                = 'Asia/Kolkata';
 
@@ -486,6 +488,7 @@ function receiptHTML(b) {
   const coupons = b.items.filter(i => i.coupon).map(i => i.coupon);
   return `<div class="receipt">
     <div class="title">${esc(RECEIPT_TITLE)}</div>
+    <div class="sub legal">${esc(LEGAL_NAME)}</div>
     <div class="sub addr">${esc(BILLING_ADDRESS)}</div>
     <div class="sub">GSTIN: ${esc(GSTIN)}</div>
     <div class="sub">TAX INVOICE</div>
@@ -762,7 +765,7 @@ function exportExcel() {
   })));
   const sum = (arr, k) => +arr.reduce((a, r) => a + r[k], 0).toFixed(2);
   const summary = [
-    { 'Field': 'Business', 'Value': RECEIPT_TITLE }, { 'Field': 'GSTIN', 'Value': GSTIN }, { 'Field': 'Billing Address', 'Value': BILLING_ADDRESS },
+    { 'Field': 'Business', 'Value': RECEIPT_TITLE }, { 'Field': 'Legal Entity', 'Value': LEGAL_NAME }, { 'Field': 'GSTIN', 'Value': GSTIN }, { 'Field': 'Billing Address', 'Value': BILLING_ADDRESS },
     { 'Field': 'Period', 'Value': day ? day.split('-').reverse().join('/') : 'All dates' },
     { 'Field': 'Search filter', 'Value': $('fText').value.trim() || '(none)' },
     { 'Field': 'Total Bills', 'Value': billsSheet.length },
