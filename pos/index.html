@@ -310,6 +310,19 @@
   </div>
 </div>
 
+<!-- PDF share fallback -->
+<div class="modal-bg" id="pdfModal">
+  <div class="modal" style="width:min(380px,92vw)">
+    <h3>📄 Send PDF invoice</h3>
+    <div class="muted" id="pdfModalMsg" style="margin:8px 0 14px"></div>
+    <div class="actions" style="justify-content:center;flex-direction:column">
+      <button class="btn wa big" id="pdfShareBtn">📎 Share PDF (choose WhatsApp)</button>
+      <button class="btn ghost" id="pdfWaTextBtn">Send as WhatsApp text instead</button>
+      <button class="btn ghost" onclick="document.getElementById('pdfModal').classList.remove('show')">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <!-- Only this element is printed -->
@@ -628,6 +641,83 @@ function openWhatsApp(win, url) {
   const w = window.open(url, '_blank');
   if (!w) toast('Pop-up blocked: allow pop-ups for this site to open WhatsApp', true);
 }
+/* ---------- PDF invoice (4x6 inch) ---------- */
+const PDF_LIBS = ['vendor/html2canvas-1.4.1.min.js', 'vendor/jspdf-4.2.1.umd.min.js'];
+const PDF_BUCKET = 'bill-pdfs';
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector(`script[data-src="${src}"]`)) return res();
+    const el = document.createElement('script'); el.src = src; el.dataset.src = src;
+    el.onload = res; el.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(el);
+  });
+}
+async function makeBillPdf(receipt) {
+  for (const src of PDF_LIBS) await loadScript(src);
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff';
+  host.innerHTML = receiptHTML(receipt);
+  document.body.appendChild(host);
+  const r = host.querySelector('.receipt');
+  r.style.boxShadow = 'none'; r.style.margin = '0';
+  fit4x6(host);
+  r.style.height = '6in'; r.style.minHeight = '6in';
+  try {
+    const canvas = await html2canvas(r, { scale: 3, backgroundColor: '#ffffff' });
+    const pdf = new window.jspdf.jsPDF({ unit: 'in', format: [4, 6], orientation: 'portrait' });
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 4, 6);
+    pdf.setProperties({ title: `${RECEIPT_TITLE} ${receipt.bill_number}`, author: LEGAL_NAME });
+    return pdf.output('blob');
+  } finally { host.remove(); }
+}
+const pdfName = receipt => `OliOhh-${String(receipt.bill_number).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
+async function uploadBillPdf(blob, receipt) {
+  const path = `${new Date().toISOString().slice(0, 7)}/${pdfName(receipt).replace('.pdf', '')}-${crypto.randomUUID()}.pdf`;
+  const { error } = await sb.storage.from(PDF_BUCKET).upload(path, blob, { contentType: 'application/pdf', upsert: false });
+  if (error) throw error;
+  return sb.storage.from(PDF_BUCKET).getPublicUrl(path).data.publicUrl;
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// Share the PDF file itself (phone share sheet -> WhatsApp). Needs a fresh tap, so it's used from a button.
+async function sharePdfFile(blob, receipt) {
+  const file = new File([blob], pdfName(receipt), { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: `Invoice ${receipt.bill_number}`, text: `Invoice ${receipt.bill_number} from ${RECEIPT_TITLE}` }); return 'shared'; }
+    catch (e) { if (e.name === 'AbortError') return 'cancelled'; }
+  }
+  downloadBlob(blob, file.name); return 'downloaded';
+}
+function pdfFallbackPrompt(blob, receipt, phone) {
+  const m = $('pdfModal');
+  $('pdfModalMsg').textContent = `${receipt.bill_number} is saved. Tap below to send the PDF, then choose WhatsApp${phone ? ' and the customer (' + phone + ')' : ''}.`;
+  $('pdfShareBtn').onclick = async () => { const r = await sharePdfFile(blob, receipt); if (r === 'downloaded') toast('PDF downloaded: attach it in WhatsApp'); m.classList.remove('show'); };
+  $('pdfWaTextBtn').onclick = () => { openWhatsApp(null, waUrl(phone, receipt)); m.classList.remove('show'); };
+  $('pdfWaTextBtn').style.display = waNumber(phone) ? '' : 'none';
+  m.classList.add('show');
+}
+function waPdfText(receipt, url) {
+  return [`*${RECEIPT_TITLE}*`, `Tax Invoice *${receipt.bill_number}*  ·  ₹${plain(receipt.total_net)}`, '', `Download your invoice (PDF):`, url, '', 'Thank you for visiting Oli Ohh!'].join('\n');
+}
+// Full WhatsApp PDF flow for a saved bill. win = tab opened during the click (may be null)
+async function sendBillPdfOnWhatsApp(win, phone, receipt, billId) {
+  let blob;
+  try { blob = await makeBillPdf(receipt); }
+  catch (e) { console.error(e); if (win && !win.closed) win.location.href = waUrl(phone, receipt); toast('PDF failed, sent as text instead', true); return; }
+  try {
+    const url = await uploadBillPdf(blob, receipt);
+    openWhatsApp(win, `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(waPdfText(receipt, url))}`);
+    if (billId) { try { await sb.from('bills').update({ pdf_url: url }).eq('id', billId); } catch {} }
+    return true;
+  } catch (e) {
+    console.warn('PDF upload unavailable, using share sheet', e);
+    if (win && !win.closed) win.close();
+    pdfFallbackPrompt(blob, receipt, phone);
+    return true;
+  }
+}
+
 async function markWhatsAppSent(id) {
   if (!sb || !id) return;
   try { await sb.from('bills').update({ whatsapp_sent_at: new Date().toISOString() }).eq('id', id); } catch {}
@@ -687,7 +777,7 @@ async function saveAndPrint(mode = 'print') {
     }
     if (error) throw error;
     toast(`${state.editing ? 'Updated' : 'Saved'} ${data.bill_number}${viaWA ? ', opening WhatsApp…' : ''}`);
-    if (viaWA) { openWhatsApp(waWin, waUrl(phone, rowToReceipt(data))); markWhatsAppSent(data.id); }
+    if (viaWA) { const rc = rowToReceipt(data); resetBill(); await sendBillPdfOnWhatsApp(waWin, phone, rc, data.id); markWhatsAppSent(data.id); }
     else printReceipt(rowToReceipt(data));
     resetBill();
     if (adminUnlocked) loadBills();
@@ -821,6 +911,7 @@ function renderAdmin() {
       <td class="acts">
         <button class="btn sm" data-act="reprint" data-id="${b.id}">🖨 Reprint</button>
         <button class="btn sm wa" data-act="whatsapp" data-id="${b.id}" title="${b.whatsapp_sent_at ? 'Sent ' + istParts(new Date(b.whatsapp_sent_at)).date + ' ' + istParts(new Date(b.whatsapp_sent_at)).time : 'Send on WhatsApp'}">💬${b.whatsapp_sent_at ? ' ✓' : ''}</button>
+        <button class="btn sm" data-act="pdf" data-id="${b.id}" title="Share or download the PDF invoice">📄 PDF</button>
         <button class="btn sm" data-act="edit" data-id="${b.id}">✎ Edit</button>
         <button class="btn sm danger" data-act="delete" data-id="${b.id}">🗑</button>
       </td>
@@ -831,6 +922,11 @@ $('billsBody').addEventListener('click', async e => {
   const btn = e.target.closest('button[data-act]'); if (!btn) return;
   const bill = allBills.find(b => b.id === btn.dataset.id); if (!bill) return;
   if (btn.dataset.act === 'reprint') printReceipt(rowToReceipt(bill));
+  if (btn.dataset.act === 'pdf') {
+    btn.disabled = true;
+    try { const rc = rowToReceipt(bill); const blob = await makeBillPdf(rc); const r = await sharePdfFile(blob, rc); if (r === 'downloaded') toast('PDF downloaded'); }
+    catch (e) { toast('PDF failed: ' + e.message, true); } finally { btn.disabled = false; }
+  }
   if (btn.dataset.act === 'whatsapp') {
     let phone = bill.customer_phone;
     if (!waNumber(phone)) {
@@ -840,7 +936,8 @@ $('billsBody').addEventListener('click', async e => {
       const { error } = await sb.from('bills').update({ customer_phone: phone.trim() }).eq('id', bill.id);
       if (error) return toast('Could not save the number: ' + error.message, true);
     }
-    openWhatsApp(null, waUrl(phone, rowToReceipt(bill)));
+    const win = window.open('about:blank', '_blank');
+    await sendBillPdfOnWhatsApp(win, phone, rowToReceipt(bill), bill.id);
     await markWhatsAppSent(bill.id); loadBills();
   }
   if (btn.dataset.act === 'edit') loadIntoEditor(bill);
@@ -868,6 +965,7 @@ function exportExcel() {
     'Taxable Value': n(b.total_gross), 'CGST 2.5%': n(b.total_cgst), 'SGST 2.5%': n(b.total_sgst),
     'Total Tax': +(n(b.total_cgst) + n(b.total_sgst)).toFixed(2), 'Grand Total': n(b.grand_total),
     'Coupons Redeemed': (b.items || []).filter(i => i.coupon).map(i => i.coupon).join(', '),
+    'PDF Link': b.pdf_url || '',
     'WhatsApp Sent': b.whatsapp_sent_at ? istParts(new Date(b.whatsapp_sent_at)).date + ' ' + istParts(new Date(b.whatsapp_sent_at)).time : '',
     'GSTIN': GSTIN,
   }));
