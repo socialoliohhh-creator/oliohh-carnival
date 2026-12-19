@@ -25,6 +25,9 @@
   .tab { background: rgba(255,255,255,.18); color: #fff; border: 0; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
   .tab.active { background: #fff; color: var(--brand-dark); font-weight: 600; }
 
+  .sync-badge { display: none; margin-left: auto; background: #fff3cd; color: #7a5a00; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .sync-badge.show { display: block; }
+  .sync-badge.show + .clock { margin-left: 12px; }
   .banner { margin: 12px 20px 0; padding: 10px 14px; border-radius: 10px; background: #fff4d6; border: 1px solid #f1d58a; font-size: 14px; display: none; }
   .banner.err { background: #fde8e6; border-color: #f2b5ae; }
   .banner.show { display: block; }
@@ -175,6 +178,7 @@
     <button class="tab active" data-view="billing">Billing</button>
     <button class="tab" data-view="admin">Admin</button>
   </nav>
+  <div class="sync-badge" id="syncBadge" title="Bills saved on this device that are waiting for internet to reach Supabase"></div>
   <div class="clock" id="headerClock">--/--/---- --:--:-- --</div>
 </header>
 
@@ -244,7 +248,6 @@
 
         <div class="actions">
           <button class="btn ok big" id="saveBtn">💾 Save &amp; Print Bill</button>
-          <button class="btn ghost big" id="printOnlyBtn" title="Print preview without saving">🖨 Print Only</button>
           <button class="btn ghost big" id="newBillBtn">✚ New Bill</button>
         </div>
       </div>
@@ -550,7 +553,9 @@ function tick() {
 /* ---------- Bill number ---------- */
 async function refreshNextBillNo() {
   if (!sb) { state.nextBillNo = 'INV-001'; $('billNo').value = state.nextBillNo + ' (preview)'; return renderPreview(); }
-  const { data, error } = await sb.from('bills').select('bill_number').order('created_at', { ascending: false }).limit(50);
+  let data = null, error = null;
+  try { ({ data, error } = await sb.from('bills').select('bill_number').order('created_at', { ascending: false }).limit(50)); }
+  catch (e) { error = e; }
   let max = 0;
   if (!error && data) data.forEach(r => { const n = parseInt(String(r.bill_number).replace(/\D/g, ''), 10); if (n > max) max = n; });
   state.nextBillNo = 'INV-' + String(max + 1).padStart(3, '0');
@@ -611,6 +616,7 @@ async function saveAndPrint() {
     total_sgst: +plain(totals.sgst), grand_total: +plain(totals.net),
   };
 
+  if (!state.editing) payload.created_at = new Date().toISOString();   // keep the real sale time even if synced later
   const missingCoupon = lines.find(l => byCode[l.code].coupon && !l.coupon);
   if (missingCoupon) return toast(`${missingCoupon.name} needs a coupon code. Remove it and add it again with the code.`, true);
 
@@ -618,7 +624,10 @@ async function saveAndPrint() {
   try {
     // Block coupons already redeemed on another saved bill
     for (const l of lines.filter(x => x.coupon)) {
-      const { data: used, error: cErr } = await sb.from('bills').select('id, bill_number').contains('items', JSON.stringify([{ coupon: l.coupon }])).limit(5);
+      let used, cErr;
+      try { ({ data: used, error: cErr } = await sb.from('bills').select('id, bill_number').contains('items', JSON.stringify([{ coupon: l.coupon }])).limit(5)); }
+      catch (e) { cErr = e; }
+      if (cErr && isNetworkError(cErr)) break;   // offline: can't check now, the bill will be queued below
       if (cErr) throw cErr;
       const other = (used || []).find(u => !state.editing || u.id !== state.editing.id);
       if (other) throw new Error(`Coupon ${l.coupon} was already redeemed on ${other.bill_number}`);
@@ -626,7 +635,17 @@ async function saveAndPrint() {
     const q = state.editing
       ? sb.from('bills').update(payload).eq('id', state.editing.id).select().single()
       : sb.from('bills').insert(payload).select().single();
-    const { data, error } = await q;
+    let data, error;
+    try { ({ data, error } = await q); }
+    catch (netErr) { error = netErr; error.__network = true; }
+    if (error && !state.editing && isNetworkError(error)) {
+      // No internet: keep the bill on this device and sync it automatically
+      const pending = queueBill(payload);
+      toast(`No internet. Bill kept on this device and will sync automatically (${pending.length} waiting)`, true);
+      printReceipt(rowToReceipt({ ...payload, bill_number: 'PENDING (offline)', created_at: payload.created_at }));
+      resetBill();
+      return;
+    }
     if (error) throw error;
     toast(`${state.editing ? 'Updated' : 'Saved'} ${data.bill_number}`);
     printReceipt(rowToReceipt(data));
@@ -636,6 +655,41 @@ async function saveAndPrint() {
     console.error(err); toast('Save failed: ' + (err.message || err), true);
   } finally { btn.disabled = false; btn.textContent = state.editing ? '💾 Update & Print Bill' : '💾 Save & Print Bill'; }
 }
+
+/* ---------- Offline queue: every printed bill reaches Supabase ---------- */
+const QUEUE_KEY = 'oliohh_pending_bills';
+const readQueue = () => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; } };
+const writeQueue = q => { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); renderSyncBadge(); };
+function isNetworkError(e) {
+  if (!e) return false;
+  if (e.__network || e instanceof TypeError) return true;
+  const m = String(e.message || e).toLowerCase();
+  return !e.code && (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed'));
+}
+function queueBill(payload) { const q = readQueue(); q.push(payload); writeQueue(q); return q; }
+function renderSyncBadge() {
+  const n = readQueue().length, b = $('syncBadge');
+  b.textContent = n ? `⏳ ${n} bill${n > 1 ? 's' : ''} waiting to sync` : '';
+  b.classList.toggle('show', n > 0);
+}
+let syncing = false;
+async function syncPending() {
+  if (syncing || !sb) return; const q = readQueue(); if (!q.length) return;
+  syncing = true;
+  try {
+    while (readQueue().length) {
+      const [first, ...rest] = readQueue();
+      let res;
+      try { res = await sb.from('bills').insert(first).select().single(); }
+      catch (e) { break; }                       // still offline
+      if (res.error) { if (isNetworkError(res.error)) break; console.error('Sync rejected', res.error, first); toast('A queued bill was rejected: ' + res.error.message, true); break; }
+      writeQueue(rest);
+      toast(`Synced offline bill as ${res.data.bill_number}`);
+    }
+  } finally { syncing = false; renderSyncBadge(); if (adminUnlocked && !readQueue().length) loadBills(); }
+}
+window.addEventListener('online', syncPending);
+setInterval(syncPending, 15000);
 
 function resetBill() {
   state.cart = []; state.editing = null;
@@ -825,7 +879,6 @@ $('addItemBtn').onclick = addItem;
 $('skuSelect').addEventListener('change', updateCouponRow);
 $('couponInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
 $('saveBtn').onclick = saveAndPrint;
-$('printOnlyBtn').onclick = () => { if (!state.cart.length) return toast('Add at least one item', true); printReceipt(currentReceiptData()); };
 $('newBillBtn').onclick = () => { if (state.cart.length && !confirm('Discard the current bill?')) return; resetBill(); };
 ['custName', 'custPhone'].forEach(id => $(id).addEventListener('input', renderPreview));
 document.querySelectorAll('input[name=pay]').forEach(r => r.addEventListener('change', renderPreview));
@@ -842,6 +895,8 @@ renderSkuOptions();
 updateCouponRow();
 renderCart();
 tick(); setInterval(tick, 1000);
+renderSyncBadge(); syncPending();
+$('syncBadge').onclick = syncPending;
 refreshNextBillNo();
 </script>
 </body>
