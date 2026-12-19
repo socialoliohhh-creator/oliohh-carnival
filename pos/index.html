@@ -160,6 +160,7 @@
   .toast.show { opacity: 1; }
   .toast.err { background: var(--danger); }
 
+  body.invoice-view > header, body.invoice-view > main, body.invoice-view > #configBanner { display: none !important; }
   /* ---------- PRINT: only the receipt ---------- */
   @media print {
     html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
@@ -308,6 +309,13 @@
       <button class="btn primary" id="pinOk">Unlock</button>
     </div>
   </div>
+</div>
+
+<!-- Customer invoice page -->
+<div id="invoiceView" style="display:none;padding:20px;text-align:center">
+  <div id="invoiceStatus" class="muted" style="margin:20px">Loading your invoice…</div>
+  <button class="btn wa big" id="invoiceDownload" style="display:none;margin-bottom:16px">⬇ Download PDF</button>
+  <div class="paper-wrap" style="display:inline-block;max-height:none"><div id="invoiceReceipt"></div></div>
 </div>
 
 <!-- PDF share fallback -->
@@ -698,7 +706,7 @@ function pdfFallbackPrompt(blob, receipt, phone) {
   m.classList.add('show');
 }
 function waPdfText(receipt, url) {
-  return [`*${RECEIPT_TITLE}*`, `Tax Invoice *${receipt.bill_number}*  ·  ₹${plain(receipt.total_net)}`, '', `Download your invoice (PDF):`, url, '', 'Thank you for visiting Oli Ohh!'].join('\n');
+  return [`*${RECEIPT_TITLE}*`, `Tax Invoice *${receipt.bill_number}*  ·  ₹${plain(receipt.total_net)}`, '', `View & download your invoice (PDF):`, url, '', 'Thank you for visiting Oli Ohh!'].join('\n');
 }
 // Full WhatsApp PDF flow for a saved bill. win = tab opened during the click (may be null)
 async function sendBillPdfOnWhatsApp(win, phone, receipt, billId) {
@@ -711,6 +719,12 @@ async function sendBillPdfOnWhatsApp(win, phone, receipt, billId) {
     if (billId) { try { await sb.from('bills').update({ pdf_url: url }).eq('id', billId); } catch {} }
     return true;
   } catch (e) {
+    if (billId && /^https?:$/.test(location.protocol)) {
+      // No storage bucket: send a link to this site's invoice page, which shows the bill and downloads the PDF
+      const url = `${location.origin}${location.pathname}?bill=${billId}`;
+      openWhatsApp(win, `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(waPdfText(receipt, url))}`);
+      return true;
+    }
     console.warn('PDF upload unavailable, using share sheet', e);
     if (win && !win.closed) win.close();
     pdfFallbackPrompt(blob, receipt, phone);
@@ -1047,7 +1061,30 @@ $('fDate').addEventListener('change', renderAdmin);
 $('fAllDates').onclick = () => { $('fDate').value = ''; renderAdmin(); };
 $('refreshBtn').onclick = loadBills;
 
+/* ---------- Customer invoice page: ?bill=<id> (link sent on WhatsApp) ---------- */
+async function showCustomerInvoice(id) {
+  document.body.classList.add('invoice-view');
+  const box = $('invoiceView'); box.style.display = 'block';
+  const st = $('invoiceStatus');
+  if (!sb) { st.textContent = 'Could not connect. Please try again later.'; return; }
+  const { data, error } = await sb.from('bills').select('*').eq('id', id).maybeSingle();
+  if (error || !data) { st.textContent = 'Invoice not found.'; return; }
+  const rc = rowToReceipt(data);
+  document.title = `Invoice ${rc.bill_number} · ${RECEIPT_TITLE}`;
+  $('invoiceReceipt').innerHTML = receiptHTML(rc); fit4x6($('invoiceReceipt'));
+  st.textContent = '';
+  const dl = $('invoiceDownload'); dl.style.display = '';
+  dl.onclick = async () => {
+    dl.disabled = true; dl.textContent = 'Preparing PDF…';
+    try { downloadBlob(await makeBillPdf(rc), pdfName(rc)); } catch (e) { toast('PDF failed: ' + e.message, true); }
+    finally { dl.disabled = false; dl.textContent = '⬇ Download PDF'; }
+  };
+  dl.click();   // start the PDF download straight away
+}
+const INVOICE_ID = new URLSearchParams(location.search).get('bill');
+
 /* ---------- Boot ---------- */
+if (INVOICE_ID) { setPaper(); showCustomerInvoice(INVOICE_ID); throw new Error('invoice view'); }
 localStorage.removeItem('oliohh_paper');
 setPaper();
 $('fDate').value = istParts().iso;
