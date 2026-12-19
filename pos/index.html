@@ -63,6 +63,7 @@
   .btn.ok { background: var(--ok); color: #fff; }
   .btn.danger { background: var(--danger); color: #fff; }
   .btn.ghost { background: transparent; border: 1px solid var(--line); }
+  .btn.wa { background: #25D366; color: #fff; }
   .btn.sm { padding: 5px 10px; font-size: 13px; }
   .btn.big { padding: 14px 20px; font-size: 16px; }
 
@@ -198,7 +199,7 @@
           </div>
           <div class="row" style="margin-top:12px">
             <div><label for="custName">Customer Name</label><input type="text" id="custName" placeholder="Walk-in customer" maxlength="80" autocomplete="off"></div>
-            <div><label for="custPhone">Phone (optional)</label><input type="tel" id="custPhone" placeholder="10-digit mobile" maxlength="15" inputmode="tel" autocomplete="off"></div>
+            <div><label for="custPhone">WhatsApp / Phone (needed for WhatsApp)</label><input type="tel" id="custPhone" placeholder="10-digit mobile" maxlength="15" inputmode="tel" autocomplete="off"></div>
           </div>
           <div style="margin-top:12px">
             <label>Payment Mode</label>
@@ -248,6 +249,7 @@
 
         <div class="actions">
           <button class="btn ok big" id="saveBtn">💾 Save &amp; Print Bill</button>
+          <button class="btn wa big" id="waBtn" title="Save the bill and send it to the customer's WhatsApp">💬 Save &amp; WhatsApp</button>
           <button class="btn ghost big" id="newBillBtn">✚ New Bill</button>
         </div>
       </div>
@@ -599,11 +601,45 @@ function rowToReceipt(r) {
 }
 
 /* ---------- Save / Update ---------- */
-async function saveAndPrint() {
+/* ---------- WhatsApp ---------- */
+function waNumber(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10) d = '91' + d;            // default to India
+  return /^\d{11,15}$/.test(d) ? d : null;
+}
+function billWhatsAppText(b) {
+  const L = [];
+  L.push(`*${RECEIPT_TITLE}*`, LEGAL_NAME, BILLING_ADDRESS, `GSTIN: ${GSTIN}`, '');
+  L.push(`*Tax Invoice ${b.bill_number}*`, `Date: ${b.dateStr} ${b.timeStr}`);
+  if (b.customer_name) L.push(`Customer: ${b.customer_name}`);
+  L.push(`Payment: ${b.payment_mode}`, '');
+  b.items.forEach(i => {
+    L.push(`• ${i.name} x${i.qty} = ₹${plain(i.net)}`);
+    if (i.coupon) L.push(`   Coupon ${i.coupon} - REDEEMED`);
+  });
+  L.push('', `Taxable value: ₹${plain(b.total_gross)}`, `CGST 2.5%: ₹${plain(b.total_cgst)}`, `SGST 2.5%: ₹${plain(b.total_sgst)}`);
+  L.push(`*Net payable: ₹${plain(b.total_net)}*`, '', 'Thank you for visiting Oli Ohh!');
+  return L.join('\n');
+}
+function waUrl(phone, receipt) { return `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(billWhatsAppText(receipt))}`; }
+function openWhatsApp(win, url) {
+  if (win && !win.closed) { win.location.href = url; return; }
+  const w = window.open(url, '_blank');
+  if (!w) toast('Pop-up blocked: allow pop-ups for this site to open WhatsApp', true);
+}
+async function markWhatsAppSent(id) {
+  if (!sb || !id) return;
+  try { await sb.from('bills').update({ whatsapp_sent_at: new Date().toISOString() }).eq('id', id); } catch {}
+}
+
+async function saveAndPrint(mode = 'print') {
+  const viaWA = mode === 'whatsapp';
   if (!state.cart.length) return toast('Add at least one item', true);
   if (!sb) return toast('Supabase is not configured', true);
   const phone = $('custPhone').value.trim();
   if (phone && !/^[0-9+\-\s]{6,15}$/.test(phone)) return toast('Phone number looks invalid', true);
+  if (viaWA && !waNumber(phone)) { $('custPhone').focus(); return toast("Enter the customer's 10-digit WhatsApp number", true); }
 
   const { lines, totals } = computeBill(state.cart);
   const payload = {
@@ -620,7 +656,9 @@ async function saveAndPrint() {
   const missingCoupon = lines.find(l => byCode[l.code].coupon && !l.coupon);
   if (missingCoupon) return toast(`${missingCoupon.name} needs a coupon code. Remove it and add it again with the code.`, true);
 
-  const btn = $('saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
+  // Open the WhatsApp tab right away (inside the click) so the browser doesn't block it
+  const waWin = viaWA ? window.open('about:blank', '_blank') : null;
+  const btn = $(viaWA ? 'waBtn' : 'saveBtn'); btn.disabled = true; btn.textContent = 'Saving…';
   try {
     // Block coupons already redeemed on another saved bill
     for (const l of lines.filter(x => x.coupon)) {
@@ -642,18 +680,25 @@ async function saveAndPrint() {
       // No internet: keep the bill on this device and sync it automatically
       const pending = queueBill(payload);
       toast(`No internet. Bill kept on this device and will sync automatically (${pending.length} waiting)`, true);
-      printReceipt(rowToReceipt({ ...payload, bill_number: 'PENDING (offline)', created_at: payload.created_at }));
+      const pr = rowToReceipt({ ...payload, bill_number: 'PENDING (offline)', created_at: payload.created_at });
+      if (viaWA) openWhatsApp(waWin, waUrl(phone, pr)); else printReceipt(pr);
       resetBill();
       return;
     }
     if (error) throw error;
-    toast(`${state.editing ? 'Updated' : 'Saved'} ${data.bill_number}`);
-    printReceipt(rowToReceipt(data));
+    toast(`${state.editing ? 'Updated' : 'Saved'} ${data.bill_number}${viaWA ? ', opening WhatsApp…' : ''}`);
+    if (viaWA) { openWhatsApp(waWin, waUrl(phone, rowToReceipt(data))); markWhatsAppSent(data.id); }
+    else printReceipt(rowToReceipt(data));
     resetBill();
     if (adminUnlocked) loadBills();
   } catch (err) {
+    if (waWin && !waWin.closed) waWin.close();
     console.error(err); toast('Save failed: ' + (err.message || err), true);
-  } finally { btn.disabled = false; btn.textContent = state.editing ? '💾 Update & Print Bill' : '💾 Save & Print Bill'; }
+  } finally {
+    $('saveBtn').disabled = false; $('waBtn').disabled = false;
+    $('saveBtn').textContent = state.editing ? '💾 Update & Print Bill' : '💾 Save & Print Bill';
+    $('waBtn').textContent = state.editing ? '💬 Update & WhatsApp' : '💬 Save & WhatsApp';
+  }
 }
 
 /* ---------- Offline queue: every printed bill reaches Supabase ---------- */
@@ -696,6 +741,7 @@ function resetBill() {
   $('custName').value = ''; $('custPhone').value = ''; setPayMode('UPI');
   $('editorCol').classList.remove('editing');
   $('saveBtn').textContent = '💾 Save & Print Bill';
+  $('waBtn').textContent = '💬 Save & WhatsApp';
   renderCart(); refreshNextBillNo(); tick();
 }
 
@@ -709,6 +755,7 @@ function loadIntoEditor(row) {
   $('billNo').value = row.bill_number;
   $('editorCol').classList.add('editing');
   $('saveBtn').textContent = '💾 Update & Print Bill';
+  $('waBtn').textContent = '💬 Update & WhatsApp';
   showView('billing'); renderCart(); tick();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -773,6 +820,7 @@ function renderAdmin() {
       <td class="num"><b>${rupees(toPaise(b.grand_total))}</b></td>
       <td class="acts">
         <button class="btn sm" data-act="reprint" data-id="${b.id}">🖨 Reprint</button>
+        <button class="btn sm wa" data-act="whatsapp" data-id="${b.id}" title="${b.whatsapp_sent_at ? 'Sent ' + istParts(new Date(b.whatsapp_sent_at)).date + ' ' + istParts(new Date(b.whatsapp_sent_at)).time : 'Send on WhatsApp'}">💬${b.whatsapp_sent_at ? ' ✓' : ''}</button>
         <button class="btn sm" data-act="edit" data-id="${b.id}">✎ Edit</button>
         <button class="btn sm danger" data-act="delete" data-id="${b.id}">🗑</button>
       </td>
@@ -783,6 +831,18 @@ $('billsBody').addEventListener('click', async e => {
   const btn = e.target.closest('button[data-act]'); if (!btn) return;
   const bill = allBills.find(b => b.id === btn.dataset.id); if (!bill) return;
   if (btn.dataset.act === 'reprint') printReceipt(rowToReceipt(bill));
+  if (btn.dataset.act === 'whatsapp') {
+    let phone = bill.customer_phone;
+    if (!waNumber(phone)) {
+      phone = prompt(`WhatsApp number for ${bill.customer_name} (${bill.bill_number}):`, phone || '');
+      if (phone === null) return;
+      if (!waNumber(phone)) return toast('That number looks invalid', true);
+      const { error } = await sb.from('bills').update({ customer_phone: phone.trim() }).eq('id', bill.id);
+      if (error) return toast('Could not save the number: ' + error.message, true);
+    }
+    openWhatsApp(null, waUrl(phone, rowToReceipt(bill)));
+    await markWhatsAppSent(bill.id); loadBills();
+  }
   if (btn.dataset.act === 'edit') loadIntoEditor(bill);
   if (btn.dataset.act === 'delete') {
     if (!confirm(`Permanently delete ${bill.bill_number} (${bill.customer_name}, ${rupees(toPaise(bill.grand_total))})?\nThis cannot be undone.`)) return;
@@ -808,6 +868,7 @@ function exportExcel() {
     'Taxable Value': n(b.total_gross), 'CGST 2.5%': n(b.total_cgst), 'SGST 2.5%': n(b.total_sgst),
     'Total Tax': +(n(b.total_cgst) + n(b.total_sgst)).toFixed(2), 'Grand Total': n(b.grand_total),
     'Coupons Redeemed': (b.items || []).filter(i => i.coupon).map(i => i.coupon).join(', '),
+    'WhatsApp Sent': b.whatsapp_sent_at ? istParts(new Date(b.whatsapp_sent_at)).date + ' ' + istParts(new Date(b.whatsapp_sent_at)).time : '',
     'GSTIN': GSTIN,
   }));
   const itemsSheet = rows.flatMap(b => (b.items || []).map(i => ({
@@ -878,7 +939,8 @@ $('qtyInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.prev
 $('addItemBtn').onclick = addItem;
 $('skuSelect').addEventListener('change', updateCouponRow);
 $('couponInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
-$('saveBtn').onclick = saveAndPrint;
+$('saveBtn').onclick = () => saveAndPrint('print');
+$('waBtn').onclick = () => saveAndPrint('whatsapp');
 $('newBillBtn').onclick = () => { if (state.cart.length && !confirm('Discard the current bill?')) return; resetBill(); };
 ['custName', 'custPhone'].forEach(id => $(id).addEventListener('input', renderPreview));
 document.querySelectorAll('input[name=pay]').forEach(r => r.addEventListener('change', renderPreview));

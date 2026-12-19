@@ -21,7 +21,8 @@ create table if not exists public.bills (
   total_cgst      numeric(12,2) not null default 0,
   total_sgst      numeric(12,2) not null default 0,
   grand_total     numeric(12,2) not null default 0,
-  created_at      timestamptz not null default now()
+  created_at      timestamptz not null default now(),
+  whatsapp_sent_at timestamptz
 );
 
 alter sequence public.bill_number_seq owned by public.bills.bill_number;
@@ -51,3 +52,6 @@ create policy "anon delete bills" on public.bills
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on public.bills to anon, authenticated;
 grant usage, select on sequence public.bill_number_seq to anon, authenticated;
+
+-- Added later (safe to re-run)
+alter table public.bills add column if not exists whatsapp_sent_at timestamptz;
